@@ -26,7 +26,16 @@ const fmtDay = d => `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 function derive(inv, ledgerIn){
   const B = inv.baseline, baseDay = parseDate(B.date);
   const LEDGER = [], warnings = [];
-  for(const t of (ledgerIn || [])){
+  // crypto trades from the Trades list (Profit & loss → Trades) count too, unless the same trade is already in the ledger
+  const isoDay = s => /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(+s.slice(0,4), +s.slice(5,7)-1, +s.slice(8,10)) : parseDate(s);
+  const extra = [];
+  for(const b of (inv.buys || [])){
+    const d = isoDay(b.date); if(isNaN(d) || d <= baseDay || !(b.qty > 0)) continue;
+    const s = b.side === "sell" ? -1 : 1;
+    const dup = (ledgerIn || []).some(t => t.cls === "Crypto" && t.asset === b.coin && Math.abs(isoDay(t.date) - d) < 864e5 * 1.5 && Math.abs(Math.abs(t.qty) - b.qty) <= b.qty * 0.01 && Math.sign(t.qty) === s);
+    if(!dup) extra.push({ date: b.date, cls: "Crypto", asset: b.coin, qty: s * b.qty, eur: s * b.eur, fromTrades: true });
+  }
+  for(const t of [...(ledgerIn || []), ...extra]){
     const d = parseDate(t.date);
     if(isNaN(d)) warnings.push(`Ledger entry ${t.asset} ${t.date} has an unreadable date — ignored.`);
     else if(d <= baseDay) warnings.push(`Ledger entry ${t.asset} ${t.date} is on or before the baseline (${B.date}) — ignored.`);
