@@ -100,7 +100,7 @@ button,select,input{font:inherit;color:inherit}
       <div class="tools"><input id="q" type="search" placeholder="Search artist or title…"><select id="sort">
         <option value="value">Most valuable</option><option value="pct">Best this month</option><option value="worst">Worst this month</option><option value="year">Oldest first</option><option value="artist">Artist A–Z</option></select></div>
       <div id="recs"></div>
-      <p class="note">Prices are Discogs’ suggested price for the condition you recorded (VG+ when none), based on recent sales; “lowest” means the cheapest copy for sale was used. Tap a record to set your own price, e.g. when the Discogs entry isn’t your exact pressing.</p>
+      <p class="note">Each record is priced at the lower of Discogs’ suggested price for the condition you recorded (VG when none) and the cheapest copy for sale right now (“lowest”). Tap a record to set your own price, e.g. when the Discogs entry isn’t your exact pressing.</p>
     </div></section>
   </main>
 </div>
@@ -162,7 +162,7 @@ function paint(){
     <div class="card tile"><div class="k">Best this month</div><div class="v num ${movers[0] && movers[0].chgPct>0?'pos':''}">${movers[0] ? pct(movers[0].chgPct) : '—'}</div><div class="s">${movers[0] ? esc(movers[0].artist + ' – ' + movers[0].title) : 'after the next weekly check'}</div></div>
     <div class="card tile" style="grid-column:1/-1"><div class="k">${allLowest ? 'Cheapest copies for sale, added up' : 'Record prices added up'}</div><div class="v num">${money(S.total)}</div><div class="s" style="white-space:normal">${allLowest
       ? 'Discogs gave no suggested prices, so each record uses the cheapest copy currently for sale (any condition). That’s why it’s far below the collection value. Used only to compare records, genres and decades.'
-      : `${S.src.suggested} records at Discogs’ suggested price for their condition (VG+ when not recorded)${S.src.lowest ? `, ${S.src.lowest} at the cheapest copy for sale` : ''}. Usually lower than the collection value, which uses actual sales across all conditions.`}</div></div>
+      : `${S.src.suggested} records at Discogs’ suggested price for their condition (VG when not recorded)${S.src.lowest ? `, ${S.src.lowest} at the cheapest copy for sale, which was lower` : ''}.`}</div></div>
     ${S.suggestErr && !S.src.suggested ? `<div class="card tile" style="grid-column:1/-1"><div class="k neg">Why no suggested prices</div><div class="s" style="white-space:normal">${esc(S.suggestErr)}</div></div>` : ''}
     ${S.error ? `<div class="card tile" style="grid-column:1/-1"><div class="k neg">Discogs said</div><div class="s" style="white-space:normal">${esc(S.error)}</div></div>` : ''}`;
   paintGroups(); paintRecs();

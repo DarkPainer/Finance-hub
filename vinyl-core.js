@@ -1,13 +1,15 @@
 /* Finance Hub — vinyl collection valuation from Discogs.
    - Collection: /users/{user}/collection/folders/0/releases (title, artist, year, genres, your condition notes)
-   - Price per record: /marketplace/price_suggestions/{release} for your recorded media condition (VG+ if none)
-     — Discogs' suggestion from recent sales; needs seller settings filled in. Fallback: lowest current listing.
+   - Price per record: the lower of Discogs' suggested price for your recorded media condition (VG if none —
+     most second-hand copies aren't better) and the cheapest copy for sale right now (/marketplace/stats), because
+     the suggestion leans on the best-selling copies and a buyer can always pick the cheapest listing.
    - Discogs allows ~60 requests a minute, so a full run goes one request every ~1.1 s and saves progress
      as it goes. Runs weekly in the background; the first full run of a month is kept as that month's snapshot.
    Stored in hub.vinyl: { releases, prices, history:{ 'YYYY-MM': {rid: price} }, overrides, lastFull, cursor, ... } */
 (function(){
 const API = 'https://api.discogs.com';
-const DEFAULT_COND = 'Very Good Plus (VG+)';
+const DEFAULT_COND = 'Very Good (VG)';
+const METHOD = 2;   // bump when the pricing rule changes, so the next run re-prices everything
 const CONDS = ['Mint (M)','Near Mint (NM or M-)','Very Good Plus (VG+)','Very Good (VG)','Good Plus (G+)','Good (G)','Fair (F)','Poor (P)'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const monthKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
@@ -58,8 +60,9 @@ async function fetchCollection(user, token, say){
 async function refresh(user, token, prev, say, checkpoint, force){
   const v = { releases:{}, prices:{}, history:{}, overrides:{}, ...(prev || {}) };
   v.prices = { ...(v.prices || {}) }; v.history = { ...(v.history || {}) };
-  const resuming = !force && v.partial && v.cursor > 0 && v.releases && Object.keys(v.releases).length;
-  if (!resuming) { v.releases = await fetchCollection(user, token, say); v.cursor = 0; v.runStart = Date.now(); v.log = []; v.stats = { suggested:0, lowest:0, none:0, errors:0 }; v.noSuggest = false; v.sugMiss = 0; v.suggestErr = null; }
+  const resuming = !force && v.partial && v.cursor > 0 && v.method === METHOD && v.releases && Object.keys(v.releases).length;
+  if (v.method !== METHOD && v.history) delete v.history[monthKey()];   // re-take this month's snapshot with the new rule
+  if (!resuming) { v.releases = await fetchCollection(user, token, say); v.cursor = 0; v.runStart = Date.now(); v.log = []; v.stats = { suggested:0, lowest:0, none:0, errors:0 }; v.noSuggest = false; v.sugMiss = 0; v.suggestErr = null; v.method = METHOD; }
   v.partial = true;
   const keys = Object.keys(v.releases);
   for (const k of Object.keys(v.prices)) if (!v.releases[k]) delete v.prices[k];          // sold / removed records
@@ -75,16 +78,15 @@ async function refresh(user, token, prev, say, checkpoint, force){
         if (s === null && !v.suggestErr) v.suggestErr = 'Discogs: ' + (dget.last404 || 'no suggestion');
         if (s && !Object.keys(s).length && !v.suggestErr) v.suggestErr = 'Discogs returned no suggested prices (check Seller Settings → currency)';
       }
-      const c = s && (s[cond] || s[DEFAULT_COND]);
+      const c = s && (s[cond] || s[DEFAULT_COND]);   // a record graded worse than VG gets its own (lower) suggestion
       if (c && typeof c.value === 'number' && c.value > 0) { price = c.value; src = 'suggested'; v.currency = c.currency || v.currency; v.suggestErr = null; v.noSuggest = false; }
       // after 5 refusals in a row, stop asking for suggestions this run (saves half the requests)
       if (!c) { v.sugMiss = (v.sugMiss || 0) + 1; if (v.sugMiss >= 5 && !v.stats.suggested) v.noSuggest = true; } else v.sugMiss = 0;
-      if (price == null) {
-        await sleep(1100);
-        const st = await dget(`/marketplace/stats/${r.rid}`, token);
-        const lp = st && st.lowest_price;
-        if (lp && typeof lp.value === 'number' && lp.value > 0) { price = lp.value; src = 'lowest'; v.currency = lp.currency || v.currency; }
-      }
+      // cheapest copy for sale now: caps the suggestion (and stands in when there's none)
+      await sleep(1100);
+      const st = await dget(`/marketplace/stats/${r.rid}`, token);
+      const lp = st && st.lowest_price;
+      if (lp && typeof lp.value === 'number' && lp.value > 0 && (price == null || lp.value < price)) { price = lp.value; src = 'lowest'; v.currency = lp.currency || v.currency; }
     } catch(e) { v.stats.errors++; if (v.log.length < 8) v.log.push(`${r.artist} – ${r.title}: ${e.message}`); if (/seller settings|authenticat|unauthor|token/i.test(e.message)) { v.error = e.message; break; } }
     if (price != null) { v.prices[r.key] = { p: Math.round(price*100)/100, src, cond, at: Date.now() }; v.stats[src]++; }
     else if (!v.prices[r.key]) v.stats.none++;
@@ -100,7 +102,7 @@ async function refresh(user, token, prev, say, checkpoint, force){
   return v;
 }
 
-const due = v => !v || !v.lastFull || v.partial || (Date.now() - v.lastFull > WEEK);
+const due = v => !v || !v.lastFull || v.partial || v.method !== METHOD || (Date.now() - v.lastFull > WEEK);
 
 // value of one record: your own price wins, then Discogs
 const priceOf = (v, k) => { const o = v.overrides && v.overrides[k]; if (typeof o === 'number') return { p:o, src:'own' }; const x = v.prices && v.prices[k]; return x ? { p:x.p, src:x.src } : null; };
