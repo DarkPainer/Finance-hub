@@ -489,7 +489,7 @@ nav .fab{width:52px;height:52px;margin:-26px auto 0;border-radius:50%;background
 <script>
 (() => {
 const DEMO = /[?&]demo\b/.test(location.search) || location.hash === '#demo';
-const APP_VERSION = '2026-11-28 c';
+const APP_VERSION = '2026-12-01 a';
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1162,7 +1162,7 @@ function renderHub(){
   if (ev && ev.live.Silver) { const ch = ev.change.Silver; tileHtml.push(tileOf('Metal', CLS_COL.Silver, ev.live.Silver, ch.v, ch.pct, ev.series.map(h => h.Silver || 0), 'metal')); }
   $('#hubTiles').innerHTML = tileHtml.join('');
   $$('#hubTiles [data-tile]').forEach(b => b.onclick = () => { const k = b.dataset.tile;
-    if (k === 'crypto') InvOverlay.open('investing.html', 'crypto'); else if (k === 'pokemon') { renderPokemon(); open('#sPk'); } else InvOverlay.open('investing.html'); });
+    if (k === 'pokemon') { renderPokemon(); open('#sPk'); } else InvOverlay.open('investing.html'); });
   // ---- the steady ones, as rows
   const rows = [];
   if (bank) rows.push(['bank', 'var(--c-bank)', 'Bank', `as of ${new Date(bank.date+'T12:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'})}`, bank.cents/100]);
