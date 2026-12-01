@@ -399,11 +399,11 @@ function paint(){
   const totalRows = EV.rows.length;
   $('#posTable').innerHTML = EV.rows.map(r => {
     const [short, ...rest] = r.name.split(' · ');
-    const sub = r.cls==='Stocks' && rest.length ? rest.join(' · ') : r.cls==='Crypto' ? 'Crypto' : r.key==='silver' ? `${HS.row.investing.baseline ? D.SILVER_GRAMS : ''} g` : r.key==='cash' ? 'Uninvested' : r.key==='vinyl' ? (HS.row.prices && VinylCore.applyTo(HS.row.prices, HS.row.vinyl).vinyl && VinylCore.applyTo(HS.row.prices, HS.row.vinyl).vinyl.src==='records' ? `Sum of ${VinylCore.applyTo(HS.row.prices, HS.row.vinyl).vinyl.records} records · tap for details` : r.discogs ? (HS.row.vinyl && HS.row.vinyl.releases ? `Discogs median · tap for record details` : null) ||  `Discogs median · range ${eur(r.discogs.min)}–${eur(r.discogs.max)}` : (HS.row.api_keys && HS.row.api_keys.discogsUser ? 'Collection estimate' : 'Estimate · connect Discogs in Settings')) : r.cls;
-    const qty = typeof r.qty==='number' ? `${fmtQty(r.qty)} ${r.key==='silver'?'oz':'×'}` : '';
+    const sub = r.cls==='Stocks' && rest.length ? rest.join(' · ') : r.cls==='Crypto' ? 'Crypto' : r.key==='silver' ? `Silver · ${HS.row.investing.baseline ? D.SILVER_GRAMS : ''} g` : r.key==='gold' ? `Gold · ${+(D.GOLD_GRAMS||0).toFixed(3)} g fine` : r.key==='cash' ? 'Uninvested' : r.key==='vinyl' ? (HS.row.prices && VinylCore.applyTo(HS.row.prices, HS.row.vinyl).vinyl && VinylCore.applyTo(HS.row.prices, HS.row.vinyl).vinyl.src==='records' ? `Sum of ${VinylCore.applyTo(HS.row.prices, HS.row.vinyl).vinyl.records} records · tap for details` : r.discogs ? (HS.row.vinyl && HS.row.vinyl.releases ? `Discogs median · tap for record details` : null) ||  `Discogs median · range ${eur(r.discogs.min)}–${eur(r.discogs.max)}` : (HS.row.api_keys && HS.row.api_keys.discogsUser ? 'Collection estimate' : 'Estimate · connect Discogs in Settings')) : r.cls;
+    const qty = typeof r.qty==='number' ? `${fmtQty(r.qty)} ${r.key==='silver'||r.key==='gold'?'oz':'×'}` : '';
     const w = r.val!=null && EV.liveTotal ? (r.val/EV.liveTotal*100) : 0;
     const tag = r.manual ? '<span class="ptag man">manual</span>' : r.stale ? '<span class="ptag">saved</span>' : '';
-    const title = r.key==='silver' ? 'Metal' : r.key==='cash' ? 'DEGIRO cash' : r.key==='vinyl' ? 'Vinyl' : short;
+    const title = r.key==='silver' ? 'Silver' : r.key==='gold' ? 'Gold' : r.key==='cash' ? 'DEGIRO cash' : r.key==='vinyl' ? 'Vinyl' : short;
     return `<details class="prow" data-k="${esc(r.key)}"${openRows.has(r.key)?' open':''}><summary>
         <span class="pdot" style="background:${C[r.cls]}"></span>
         <span class="pname"><b>${esc(title)}</b>${tag}<small>${esc(sub)}</small></span>
@@ -652,28 +652,30 @@ function assetsFor(cls){
   const inv = HS.row.investing;
   if (cls==='Stocks') return (inv.stockMeta||[]).map(s=>s.sym);
   if (cls==='Crypto') return [...new Set([...Object.keys(inv.baseline.crypto||{}), ...Object.keys(inv.cryptoLabel||{})])];
+  if (cls==='Silver') return ['silver','gold'];
   return [cls.toLowerCase()];
 }
 function syncAsset(reset){
-  const cls = $('#lgCls').value, fixed = cls==='Silver' || cls==='Vinyl';
+  const cls = $('#lgCls').value, fixed = cls==='Vinyl';
   $('#lgAssets').innerHTML = assetsFor(cls).map(a=>`<option value="${esc(a)}">`).join('');
-  if (reset || fixed) $('#lgAsset').value = fixed ? cls.toLowerCase() : '';
+  if (reset || fixed) $('#lgAsset').value = fixed ? cls.toLowerCase() : cls==='Silver' ? 'silver' : '';
   $('#lgAsset').disabled = fixed;
-  $('#lgAsset').placeholder = cls==='Stocks' ? 'e.g. VST' : cls==='Crypto' ? 'CoinGecko id, e.g. solana' : '';
+  $('#lgAsset').placeholder = cls==='Stocks' ? 'e.g. VST' : cls==='Crypto' ? 'CoinGecko id, e.g. solana' : cls==='Silver' ? 'silver or gold' : '';
   $('#lgQtyWrap').classList.toggle('hidden', cls==='Vinyl');
-  $('#lgQty').placeholder = cls==='Stocks' ? 'shares' : cls==='Crypto' ? 'coins' : 'grams';
+  $('#lgQty').placeholder = cls==='Stocks' ? 'shares' : cls==='Crypto' ? 'coins' : 'grams of fine metal';
 }
 $('#lgCls').onchange = () => syncAsset(true);
 $('#lgDate').value = new Date().toISOString().slice(0,10);
 $('#lgAdd').onclick = async () => {
   const inv = HS.row.investing, msg = (t, ok) => { $('#lgMsg').innerHTML = `<span class="${ok?'pos':'neg'}">${t}</span>`; };
-  const cls = $('#lgCls').value, date = $('#lgDate').value, asset = $('#lgAsset').value.trim();
+  const cls = $('#lgCls').value, date = $('#lgDate').value, asset = cls==='Silver' ? $('#lgAsset').value.trim().toLowerCase() : $('#lgAsset').value.trim();
   const qty = cls==='Vinyl' ? 0 : parseFloat($('#lgQty').value), amt = parseFloat($('#lgEur').value);
   if (!date) return msg('Pick a date.');
   if (IC.parseDate(date) <= IC.parseDate(inv.baseline.date)) return msg(`That date is on or before the baseline (${esc(inv.baseline.date)}), which already includes it.`);
   if (!asset) return msg('Name the asset.');
   if (cls!=='Vinyl' && !isFinite(qty)) return msg('Enter a quantity.');
   if (!isFinite(amt)) return msg('Enter the amount in euros.');
+  if (cls==='Silver' && !['silver','gold'].includes(asset.toLowerCase())) return msg('For Metal, the asset is silver or gold.');
   if (cls==='Stocks' && !(inv.stockMeta||[]).some(s=>s.sym===asset)) return msg(`${esc(asset)} isn’t a known stock yet — add it under “Add a new stock” first.`);
   $('#lgAdd').disabled = true;
   try { await HS.save({ ledger: [...(HS.row.ledger||[]), { date, cls, asset, qty, eur:amt }] }); $('#lgQty').value=''; $('#lgEur').value=''; msg('Added ✓', true); }

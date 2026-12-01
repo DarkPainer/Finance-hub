@@ -46,6 +46,7 @@ function derive(inv, ledgerIn){
   for(const [id, units] of Object.entries(B.crypto || {})){ const n = units + q("Crypto", id); if(n > 0) CRYPTO[id] = n; }
   for(const t of LEDGER) if(t.cls === "Crypto" && !(t.asset in CRYPTO)){ const n = q("Crypto", t.asset); if(n > 0) CRYPTO[t.asset] = n; }
   const SILVER_GRAMS = (B.silverGrams || 0) + q("Silver", "silver");
+  const GOLD_GRAMS = (B.goldGrams || 0) + q("Silver", "gold");   // grams of fine gold (logged under Metal → gold)
   const BROKER_CASH = B.cashEur || 0;
   const STOCKS = (inv.stockMeta || []).map(s => ({ ...s, qty: ((B.stocks||{})[s.sym] || 0) + q("Stocks", s.sym) })).filter(s => s.qty > 0);
   const byMonth = {};
@@ -59,7 +60,7 @@ function derive(inv, ledgerIn){
     const h = invested.find(r => r.month === row.month);
     if(h) for(const c of CLASSES) h[c] += row[c]; else invested.push(row);
   }
-  return { LEDGER, CRYPTO, STOCKS, SILVER_GRAMS, BROKER_CASH, invested, warnings, baseDay };
+  return { LEDGER, CRYPTO, STOCKS, SILVER_GRAMS, GOLD_GRAMS, BROKER_CASH, invested, warnings, baseDay };
 }
 
 /* ---- price fetching (free APIs, rate-limited) ---- */
@@ -126,13 +127,18 @@ async function fetchPrices(inv, d, keys, onProgress, prev, onPartial){
     try{ const { j } = await getJSON("https://api.gold-api.com/price/XAG"); const px = parseFloat(j && j.price); if(isFinite(px)){ xagUsd = px; ok("Silver spot (gold-api.com)", px + " USD/oz"); } else fail("Silver spot (gold-api.com)", "no price"); }
     catch(e){ fail("Silver spot (gold-api.com)", "unreachable — " + e.message); }
   }
+  let xauUsd = null;
+  if(d.GOLD_GRAMS){
+    try{ const { j } = await getJSON("https://api.gold-api.com/price/XAU"); const px = parseFloat(j && j.price); if(isFinite(px)){ xauUsd = px; ok("Gold spot (gold-api.com)", px + " USD/oz"); } else fail("Gold spot (gold-api.com)", "no price"); }
+    catch(e){ fail("Gold spot (gold-api.com)", "unreachable — " + e.message); }
+  }
 
   // stocks
   const quotes = {};
   const td = d.STOCKS.filter(s => s.src === "td"), av = d.STOCKS.filter(s => s.src === "av");
   const first = await waves(td.map(s => () => tdQuote(`${s.sym} (Twelve Data)`, { symbol:s.sym }).then(q => ({ s, q }))), 7);
   for(const { s, q } of first) if(q) quotes[s.sym] = q;
-  if(onPartial){ try { await onPartial({ cryptoEur:{...((prev&&prev.cryptoEur)||{}), ...cryptoEur}, quotes:{...((prev&&prev.quotes)||{}), ...quotes}, rates:{...((prev&&prev.rates)||{}), ...rates}, xagUsd: xagUsd ?? (prev&&prev.xagUsd) ?? null, at:Date.now(), day:(prev&&prev.day)||null, complete:false, partial:true, log:[...LOG], feedWarnings:[] }); } catch(e){} }
+  if(onPartial){ try { await onPartial({ cryptoEur:{...((prev&&prev.cryptoEur)||{}), ...cryptoEur}, quotes:{...((prev&&prev.quotes)||{}), ...quotes}, rates:{...((prev&&prev.rates)||{}), ...rates}, xagUsd: xagUsd ?? (prev&&prev.xagUsd) ?? null, xauUsd: xauUsd ?? (prev&&prev.xauUsd) ?? null, at:Date.now(), day:(prev&&prev.day)||null, complete:false, partial:true, log:[...LOG], feedWarnings:[] }); } catch(e){} }
   for(let i = 0; i < av.length; i++){
     const s = av[i];
     say(`European quotes ${i+1} of ${av.length} (Alpha Vantage allows one per second)…`);
@@ -158,16 +164,17 @@ async function fetchPrices(inv, d, keys, onProgress, prev, onPartial){
   }
   if(!vinyl && prev && prev.vinyl) vinyl = { ...prev.vinyl, stale:true };
 
-  const complete = Object.keys(cryptoEur).length === ids.length && Object.keys(quotes).length === d.STOCKS.length && xagUsd != null;
+  const complete = Object.keys(cryptoEur).length === ids.length && Object.keys(quotes).length === d.STOCKS.length && xagUsd != null && (!d.GOLD_GRAMS || xauUsd != null);
   // keep yesterday's value for anything that failed today, marked as old
   const P = prev || {};
   for(const id of ids) if(cryptoEur[id] == null && P.cryptoEur && P.cryptoEur[id] != null){ cryptoEur[id] = P.cryptoEur[id]; feedWarnings.push(`${label[id]||id}: using the last known price.`); }
   for(const s of d.STOCKS) if(!quotes[s.sym] && P.quotes && P.quotes[s.sym] && !P.quotes[s.sym].manual){ quotes[s.sym] = { ...P.quotes[s.sym], stale:true }; }
   if(xagUsd == null && P.xagUsd != null) xagUsd = P.xagUsd;
+  if(xauUsd == null && P.xauUsd != null) xauUsd = P.xauUsd;
   if(rates.USD == null && P.rates && P.rates.USD){ rates.USD = P.rates.USD; rates.GBP = P.rates.GBP; }
   for(const s of d.STOCKS) if(!quotes[s.sym] && typeof s.manual === "number"){ quotes[s.sym] = { price:s.manual, ccy:s.ccy, manual:true }; ok(`${s.sym} (manual price)`, `${s.manual} ${s.ccy}`); }
   const now = new Date();
-  return { prices:{ cryptoEur, quotes, rates, xagUsd, vinyl, at:Date.now(), day:`${now.getFullYear()}-${now.getMonth()+1}-${now.getDate()}`, complete, log:LOG, feedWarnings }, complete };
+  return { prices:{ cryptoEur, quotes, rates, xagUsd, xauUsd, vinyl, at:Date.now(), day:`${now.getFullYear()}-${now.getMonth()+1}-${now.getDate()}`, complete, log:LOG, feedWarnings }, complete };
 }
 const todayKey = () => { const n = new Date(); return `${n.getFullYear()}-${n.getMonth()+1}-${n.getDate()}`; };
 
@@ -182,7 +189,7 @@ function toEur(price, ccy, rates){
 function evaluate(inv, d, prices, ov, opts){
   const CL = (opts && opts.only) || CLASSES;
   ov = ov || {}; prices = prices || { cryptoEur:{}, quotes:{}, rates:{EUR:1}, xagUsd:null };
-  const { cryptoEur = {}, quotes = {}, rates = {EUR:1}, xagUsd = null } = prices;
+  const { cryptoEur = {}, quotes = {}, rates = {EUR:1}, xagUsd = null, xauUsd = null } = prices;
   const label = inv.cryptoLabel || {};
   const warnings = [...(prices.feedWarnings || []), ...d.warnings];
   const rows = [];
@@ -218,13 +225,18 @@ function evaluate(inv, d, prices, ov, opts){
   const silverTotal = silverEurOz != null ? silverEurOz * oz : 0;
   if(silverEurOz == null && d.SILVER_GRAMS) warnings.push("No silver spot price — silver excluded.");
   if(d.SILVER_GRAMS) rows.push({ key:"silver", unit:"USD / troy oz", manual:sMan, cls:"Silver", name:`Silver bullion · ${d.SILVER_GRAMS} g`, qty:+oz.toFixed(3), px:spot, ccy:"USD/oz", val: silverEurOz != null ? silverTotal : null });
+  // gold counts in the same Metal class
+  const gG = d.GOLD_GRAMS || 0, gOz = gG / GRAMS_PER_TROY_OZ, gMan = typeof ov.gold === "number", gSpot = gMan ? ov.gold : xauUsd;
+  const goldEurOz = (gSpot != null && rates.USD != null) ? gSpot * rates.USD : null, goldTotal = goldEurOz != null ? goldEurOz * gOz : 0;
+  if(gG && goldEurOz == null) warnings.push("No gold spot price — gold excluded.");
+  if(gG) rows.push({ key:"gold", unit:"USD / troy oz", manual:gMan, cls:"Silver", name:`Gold · ${+gG.toFixed(3)} g fine`, qty:+gOz.toFixed(4), px:gSpot, ccy:"USD/oz", val: goldEurOz != null ? goldTotal : null });
   const dv = prices.vinyl;   // Discogs collection value, when connected
   const vinylVal = typeof ov.vinyl === "number" ? ov.vinyl : (dv && dv.median != null ? dv.median : (inv.vinylEstimate || 0));
   if(CL.includes("Vinyl")) rows.push({ key:"vinyl", unit:"EUR total", manual:typeof ov.vinyl === "number", stale: !!(dv && dv.stale), cls:"Vinyl", name:"Vinyl collection", qty:"—", px:null, ccy:"", val:vinylVal,
     discogs: dv && typeof ov.vinyl !== "number" ? { min: dv.min, max: dv.max } : null });
   rows.sort((a,b) => (b.val ?? -1) - (a.val ?? -1));
 
-  const live = { Crypto:cryptoTotal, Stocks:stockTotal, Silver:silverTotal, Vinyl:vinylVal };
+  const live = { Crypto:cryptoTotal, Stocks:stockTotal, Silver:silverTotal + goldTotal, Vinyl:vinylVal };
   const liveTotal = CL.reduce((s,c) => s + live[c], 0);
   const holdings = inv.holdings || [];
   const series = [...holdings, { date:fmtDay(new Date()) + " (live)", ...live }];
