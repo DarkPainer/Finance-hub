@@ -63,7 +63,8 @@ function position(trades){
 }
 
 // "2025-03-12, BTC, 0.01, 750" (also 12-03-2025, ; or tab separated, € and decimal commas).
-// A sell: negative amount and/or €, or a 5th column "sell".
+// A sell: negative amount and/or €, or a 5th column "sell". "750 USDT" (or $ / USD) marks the amount as USDT;
+// a bare number gets the currency picked in the form. Returns `amt` plus `cur` ('USDT', 'EUR' or null).
 function parseLines(text, symToId){
   const ok = [], bad = [];
   for (const raw of text.split(/\r?\n/)) {
@@ -74,15 +75,25 @@ function parseLines(text, symToId){
     const m1 = d.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/), m2 = d.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
     const date = m1 ? `${m1[1]}-${m1[2].padStart(2,'0')}-${m1[3].padStart(2,'0')}` : m2 ? `${m2[3]}-${m2[2].padStart(2,'0')}-${m2[1].padStart(2,'0')}` : null;
     const coin = symToId[s.toUpperCase()] || (Object.values(symToId).includes(s.toLowerCase()) ? s.toLowerCase() : null);
-    const num = t => { t = String(t).replace(/[€\s]/g,'').replace(/^-?(.*?)-$/, '-$1'); if (t.includes(',') && t.includes('.')) t = t.replace(/\./g,'').replace(',','.'); else t = t.replace(',','.'); return parseFloat(t); };
+    const cur = /usdt|usd|\$/i.test(e) ? 'USDT' : /€|eur/i.test(e) ? 'EUR' : null;
+    const num = t => { t = String(t).replace(/[€$\s]|usdt|usd|eur/gi,'').replace(/^-?(.*?)-$/, '-$1'); if (t.includes(',') && t.includes('.')) t = t.replace(/\./g,'').replace(',','.'); else t = t.replace(',','.'); return parseFloat(t); };
     const q0 = num(q), e0 = num(e), qty = Math.abs(q0), eur = Math.abs(e0);
     const sell = q0 < 0 || e0 < 0 || /^s(ell|old|ale)?$|^verkoop/i.test(kind || '');
     if (!date || !coin || !(qty > 0) || !(eur > 0)) { bad.push(line); continue; }
-    ok.push({ coin, date, qty, eur, ...(sell ? { side: 'sell' } : {}) });
+    ok.push({ coin, date, qty, amt: eur, cur, ...(sell ? { side: 'sell' } : {}) });
   }
   return { ok, bad };
 }
 
 
-window.CryptoChart = { history, buysFor, position, parseLines, DAY };
+// euros for one USDT on a date (USDT follows the dollar; Frankfurter gives the ECB rate), cached on this device
+async function usdtEur(date, fallback){
+  const k = 'fh-usdeur:' + date, c = lsGet(k); if (c) return c;
+  try { const today = new Date().toISOString().slice(0,10);
+    const r = await fetch(`https://api.frankfurter.app/${date >= today ? 'latest' : date}?from=USD&to=EUR`), j = await r.json();
+    const v = j && j.rates && j.rates.EUR; if (v > 0) { if (date < today) lsSet(k, v); return v; } } catch(e){}
+  return fallback || null;
+}
+
+window.CryptoChart = { history, buysFor, position, parseLines, usdtEur, DAY };
 })();

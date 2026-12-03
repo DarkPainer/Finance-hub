@@ -178,7 +178,8 @@ details summary::before{content:"▸ ";color:var(--muted)} details[open] summary
         <label>Class<select id="lgCls"><option>Stocks</option><option>Crypto</option><option value="Silver">Metal</option><option>Vinyl</option></select></label>
         <label>Asset<input list="lgAssets" id="lgAsset" autocapitalize="off"><datalist id="lgAssets"></datalist></label>
         <label id="lgQtyWrap">Quantity<input type="number" step="any" inputmode="decimal" id="lgQty"></label>
-        <label class="full">Amount € (negative when you sell)<input type="number" step="any" inputmode="decimal" id="lgEur" placeholder="what you paid"></label>
+        <label class="full" id="lgEurWrap"><span id="lgEurL">Amount € (negative when you sell)</span><input type="number" step="any" inputmode="decimal" id="lgEur" placeholder="what you paid"></label>
+        <label class="hidden" id="lgCurWrap">Currency<select id="lgCur"><option value="USDT">USDT</option><option value="EUR">€</option></select></label>
       </div>
       <div class="row"><button class="btn primary" id="lgAdd">Add entry</button></div>
       <div class="msg" id="lgMsg"></div>
@@ -249,10 +250,11 @@ details summary::before{content:"▸ ";color:var(--muted)} details[open] summary
       <label>Date<input type="date" id="cxDate"></label>
       <label>Coin<select id="cxCoin"></select></label>
       <label>Amount (coins)<input type="number" step="any" inputmode="decimal" id="cxQty"></label>
-      <label class="full"><span id="cxEurL">€ paid (incl. fees)</span><input type="number" step="any" inputmode="decimal" id="cxEur"></label>
+      <label><span id="cxEurL">Paid (incl. fees)</span><input type="number" step="any" inputmode="decimal" id="cxEur"></label>
+      <label>Currency<select id="cxCur"><option value="USDT">USDT</option><option value="EUR">€</option></select></label>
     </div>
     <div class="row"><button class="btn primary" id="cxAdd">Add</button></div>
-    <div class="form" style="margin-top:14px"><label class="full">Or paste: date, coin, amount, € (sells with a minus)<textarea id="cxPaste" rows="3" placeholder="2025-03-12, BTC, 0.01, 750&#10;2025-05-09, BTC, -0.0037, -258"></textarea></label></div>
+    <div class="form" style="margin-top:14px"><label class="full">Or paste: date, coin, amount, paid (sells with a minus; add € or USDT after the number, otherwise the currency above is used)<textarea id="cxPaste" rows="3" placeholder="2026-11-21, BTC, 0.0029, 170 USDT&#10;2026-05-09, BTC, -0.0037, -300 USDT"></textarea></label></div>
     <div class="row"><button class="btn" id="cxImport">Add these</button></div>
     <div class="msg" id="cxMsg"></div>
     <div class="trh" style="margin-top:22px">Stocks (DEGIRO)</div>
@@ -596,7 +598,7 @@ function paintTrades(){
   const coins = cxCoins(); if (!coins.includes(cxCoin)) cxCoin = coins[0]; if (!cxCoin) return;
   const sym = cxLabel(cxCoin), trades = CX.buysFor(HS.row.investing, HS.row.ledger, cxCoin);
   $('#cxCoins').innerHTML = coins.map(id => `<button data-cx="${esc(id)}" class="${id===cxCoin?'on':''}">${esc(cxLabel(id))}</button>`).join('');
-  $('#cxTable').innerHTML = trades.length ? `<tr><th>${esc(sym)}</th><th>Amount</th><th>€</th><th>Price</th><th></th></tr>` + trades.slice().reverse().map(b => `<tr><td>${esc(fmtDate(b.date))}${b.side==='sell' ? ' <span class="ptag">sold</span>' : ''}</td><td>${b.side==='sell'?'−':''}${qFmt(b.qty)}</td><td class="${b.side==='sell'?'pos':''}">${b.side==='sell'?'+':''}${eur(b.eur)}</td><td>${pxFmt(b.eur/b.qty)}</td><td>${b.src==='list' ? `<button class="del" data-cxdel="${esc(b.id)}" aria-label="Remove">✕</button>` : '<span class="tag">ledger</span>'}</td></tr>`).join('') : `<tr><td class="tag" style="white-space:normal">No ${esc(sym)} trades yet.</td></tr>`;
+  $('#cxTable').innerHTML = trades.length ? `<tr><th>${esc(sym)}</th><th>Amount</th><th>€</th><th>Price</th><th></th></tr>` + trades.slice().reverse().map(b => `<tr><td>${esc(fmtDate(b.date))}${b.side==='sell' ? ' <span class="ptag">sold</span>' : ''}</td><td>${b.side==='sell'?'−':''}${qFmt(b.qty)}</td><td class="${b.side==='sell'?'pos':''}">${b.side==='sell'?'+':''}${eur(b.eur)}${b.usdt ? `<br><small class="tag">${b.usdt} USDT</small>` : ''}</td><td>${pxFmt(b.eur/b.qty)}</td><td>${b.src==='list' ? `<button class="del" data-cxdel="${esc(b.id)}" aria-label="Remove">✕</button>` : '<span class="tag">ledger</span>'}</td></tr>`).join('') : `<tr><td class="tag" style="white-space:normal">No ${esc(sym)} trades yet.</td></tr>`;
   $('#cxCoin').innerHTML = coins.map(id => `<option value="${esc(id)}" ${id===cxCoin?'selected':''}>${esc(cxLabel(id))}</option>`).join('');
   if (!$('#cxDate').value) $('#cxDate').value = new Date().toISOString().slice(0,10);
 }
@@ -607,23 +609,37 @@ async function saveBuys(list, msg){
   paintTrades(); paintPlEntry(); plPaint(true); plLoad();
 }
 const newId = () => 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2,6);
-$('#cxAdd').onclick = () => {
-  const date = $('#cxDate').value, coin = $('#cxCoin').value, qty = Math.abs(parseFloat($('#cxQty').value)), e = Math.abs(parseFloat($('#cxEur').value)), sell = $('#cxSide').value === 'sell';
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !(qty > 0) || !(e > 0)) { $('#cxMsg').innerHTML = '<span class="neg">Fill in the date, amount and euros.</span>'; return; }
+// USDT amounts are turned into euros with that day's rate; the USDT amount is kept too
+const usdRate = () => (HS.row.prices && HS.row.prices.rates && HS.row.prices.rates.USD) || null;
+async function toEur(amt, cur, date){
+  if (cur !== 'USDT') return { eur: +amt.toFixed(2) };
+  const r = await CX.usdtEur(date, usdRate()); if (!r) throw new Error('Couldn’t get the USDT rate for ' + date + '. Try again, or enter euros.');
+  return { eur: +(amt * r).toFixed(2), usdt: +amt.toFixed(4) };
+}
+try { const c = localStorage.getItem('fh-cx-cur'); if (c) { $('#cxCur').value = c; $('#lgCur').value = c; } } catch(e){}
+$('#cxCur').onchange = () => { try { localStorage.setItem('fh-cx-cur', $('#cxCur').value); } catch(e){} };
+$('#lgCur').onchange = () => { try { localStorage.setItem('fh-cx-cur', $('#lgCur').value); } catch(e){} };
+$('#cxAdd').onclick = async () => {
+  const date = $('#cxDate').value, coin = $('#cxCoin').value, qty = Math.abs(parseFloat($('#cxQty').value)), a = Math.abs(parseFloat($('#cxEur').value)), sell = $('#cxSide').value === 'sell', cur = $('#cxCur').value;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !(qty > 0) || !(a > 0)) { $('#cxMsg').innerHTML = '<span class="neg">Fill in the date, amount and what you paid.</span>'; return; }
+  let v; try { v = await toEur(a, cur, date); } catch(err) { $('#cxMsg').innerHTML = `<span class="neg">${esc(err.message)}</span>`; return; }
   cxCoin = coin; $('#cxQty').value = ''; $('#cxEur').value = '';
-  saveBuys([...(HS.row.investing.buys || []), { id:newId(), coin, date, qty, eur:e, ...(sell ? { side:'sell' } : {}) }], sell ? 'Sell added ✓' : 'Buy added ✓');
+  saveBuys([...(HS.row.investing.buys || []), { id:newId(), coin, date, qty, ...v, ...(sell ? { side:'sell' } : {}) }], `${sell ? 'Sell' : 'Buy'} added${v.usdt ? ` (${v.usdt} USDT = ${eur(v.eur)})` : ''} ✓`);
 };
-$('#cxSide').onchange = () => { $('#cxEurL').textContent = $('#cxSide').value === 'sell' ? '€ received (after fees)' : '€ paid (incl. fees)'; };
-$('#cxImport').onclick = () => {
+$('#cxSide').onchange = () => { $('#cxEurL').textContent = $('#cxSide').value === 'sell' ? 'Received (after fees)' : 'Paid (incl. fees)'; };
+$('#cxImport').onclick = async () => {
   const lab = HS.row.investing.cryptoLabel || {}, symToId = {};
   for (const id of new Set([...Object.keys(lab), ...Object.keys(D.CRYPTO || {})])) symToId[(lab[id] || id).toUpperCase()] = id;
   const { ok, bad } = CX.parseLines($('#cxPaste').value, symToId);
   if (!ok.length) { $('#cxMsg').innerHTML = `<span class="neg">Nothing recognised. Use one per line: 2025-03-12, BTC, 0.01, 750 (sells with a minus sign)</span>`; return; }
+  const conv = [];
+  try { for (const b of ok) { const { amt, cur, ...rest } = b; conv.push({ ...rest, ...(await toEur(amt, cur || $('#cxCur').value, b.date)) }); } }
+  catch(err) { $('#cxMsg').innerHTML = `<span class="neg">${esc(err.message)}</span>`; return; }
   const key = b => `${b.coin}|${b.date}|${b.qty}|${b.eur}|${b.side||''}`, have = new Set((HS.row.investing.buys || []).map(key));
-  const add = ok.filter(b => !have.has(key(b))).map(b => ({ id:newId(), ...b }));
+  const add = conv.filter(b => !have.has(key(b))).map(b => ({ id:newId(), ...b }));
   $('#cxPaste').value = bad.join('\n');
   if (add.length) cxCoin = add[0].coin;
-  saveBuys([...(HS.row.investing.buys || []), ...add], `${add.length} trade${add.length===1?'':'s'} added${ok.length>add.length?` (${ok.length-add.length} already there)`:''}${bad.length?` · ${bad.length} line${bad.length>1?'s':''} not understood, left in the box`:''}`);
+  saveBuys([...(HS.row.investing.buys || []), ...add], `${add.length} trade${add.length===1?'':'s'} added${conv.length>add.length?` (${conv.length-add.length} already there)`:''}${bad.length?` · ${bad.length} line${bad.length>1?'s':''} not understood, left in the box`:''}`);
 };
 $('#cxTable').addEventListener('click', e => { const d = e.target.closest('[data-cxdel]'); if (!d) return;
   saveBuys((HS.row.investing.buys || []).filter(b => b.id !== d.dataset.cxdel), 'Removed'); });
@@ -663,13 +679,17 @@ function syncAsset(reset){
   $('#lgAsset').placeholder = cls==='Stocks' ? 'e.g. VST' : cls==='Crypto' ? 'CoinGecko id, e.g. solana' : cls==='Silver' ? 'silver or gold' : '';
   $('#lgQtyWrap').classList.toggle('hidden', cls==='Vinyl');
   $('#lgQty').placeholder = cls==='Stocks' ? 'shares' : cls==='Crypto' ? 'coins' : 'grams of fine metal';
+  $('#lgCurWrap').classList.toggle('hidden', cls!=='Crypto'); $('#lgEurWrap').classList.toggle('full', cls!=='Crypto');
+  $('#lgEurL').textContent = cls==='Crypto' ? 'Amount (negative when you sell)' : 'Amount € (negative when you sell)';
 }
 $('#lgCls').onchange = () => syncAsset(true);
 $('#lgDate').value = new Date().toISOString().slice(0,10);
 $('#lgAdd').onclick = async () => {
   const inv = HS.row.investing, msg = (t, ok) => { $('#lgMsg').innerHTML = `<span class="${ok?'pos':'neg'}">${t}</span>`; };
   const cls = $('#lgCls').value, date = $('#lgDate').value, asset = cls==='Silver' ? $('#lgAsset').value.trim().toLowerCase() : $('#lgAsset').value.trim();
-  const qty = cls==='Vinyl' ? 0 : parseFloat($('#lgQty').value), amt = parseFloat($('#lgEur').value);
+  const qty = cls==='Vinyl' ? 0 : parseFloat($('#lgQty').value), amt0 = parseFloat($('#lgEur').value);
+  let amt = amt0, usdt = null;
+  if (cls==='Crypto' && $('#lgCur').value==='USDT' && isFinite(amt0) && date) { try { const v = await toEur(Math.abs(amt0), 'USDT', date); amt = Math.sign(amt0) * v.eur; usdt = Math.sign(amt0) * v.usdt; } catch(err){ return msg(esc(err.message)); } }
   if (!date) return msg('Pick a date.');
   if (IC.parseDate(date) <= IC.parseDate(inv.baseline.date)) return msg(`That date is on or before the baseline (${esc(inv.baseline.date)}), which already includes it.`);
   if (!asset) return msg('Name the asset.');
@@ -678,7 +698,7 @@ $('#lgAdd').onclick = async () => {
   if (cls==='Silver' && !['silver','gold'].includes(asset.toLowerCase())) return msg('For Metal, the asset is silver or gold.');
   if (cls==='Stocks' && !(inv.stockMeta||[]).some(s=>s.sym===asset)) return msg(`${esc(asset)} isn’t a known stock yet — add it under “Add a new stock” first.`);
   $('#lgAdd').disabled = true;
-  try { await HS.save({ ledger: [...(HS.row.ledger||[]), { date, cls, asset, qty, eur:amt }] }); $('#lgQty').value=''; $('#lgEur').value=''; msg('Added ✓', true); }
+  try { await HS.save({ ledger: [...(HS.row.ledger||[]), { date, cls, asset, qty, eur:amt, ...(usdt != null ? { usdt } : {}) }] }); $('#lgQty').value=''; $('#lgEur').value=''; msg(usdt != null ? `Added (${Math.abs(usdt)} USDT = ${eur(Math.abs(amt))}) ✓` : 'Added ✓', true); }
   catch(e){ msg('Couldn’t save: ' + esc(e.message)); }
   $('#lgAdd').disabled = false; paint();
 };
