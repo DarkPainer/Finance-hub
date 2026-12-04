@@ -86,6 +86,12 @@ async function fetchPrices(inv, d, keys, onProgress, prev, onPartial){
       for(const id of ids){ if(j && j[id] && typeof j[id].eur === "number") cryptoEur[id] = j[id].eur; else feedWarnings.push(`No CoinGecko price for ${label[id]||id}.`); }
       ok("Crypto (CoinGecko)", `${Object.keys(cryptoEur).length} of ${ids.length} coins priced`);
     }catch(e){ fail("Crypto (CoinGecko)", e.message); feedWarnings.push("CoinGecko unreachable: " + e.message); }
+    const miss = ids.filter(id => cryptoEur[id] == null);
+    if(miss.length){   // backup: Binance's EUR pairs
+      const c = await fetchCrypto({ CRYPTO: Object.fromEntries(miss.map(id => [id, 1])) }, inv, null).catch(() => null);
+      if(c) for(const id of miss) if(c.cryptoEur[id] != null){ cryptoEur[id] = c.cryptoEur[id]; }
+      const n = miss.filter(id => cryptoEur[id] != null).length; if(n) ok("Crypto (Binance backup)", `${n} of ${miss.length} coins priced`);
+    }
   }
 
   // FX
