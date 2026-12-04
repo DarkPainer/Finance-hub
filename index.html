@@ -489,7 +489,7 @@ nav .fab{width:52px;height:52px;margin:-26px auto 0;border-radius:50%;background
 <script>
 (() => {
 const DEMO = /[?&]demo\b/.test(location.search) || location.hash === '#demo';
-const APP_VERSION = '2026-12-03 a';
+const APP_VERSION = '2026-12-04 a';
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1229,13 +1229,24 @@ const Hub = {
       if (inv && p && p.complete && !p.partial) { const IC = window.InvestCore, ev = IC.evaluate(inv, IC.derive(inv, HS.row.ledger), p, HS.row.overrides), pos = IC.posSnapIfDue(inv, ev, true); if (pos) await HS.save({ investing: { ...inv, posSnap: pos } }); } } catch(e) {}
     if (state.view==='hub') renderHub();
     this.maybeRefresh(); this.maybePricePokemon(); this.maybeVinyl();
+    // keep crypto current while the app is open, and when you come back to it
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.maybeRefresh(); });
+    setInterval(() => { if (document.visibilityState === 'visible') this.maybeRefresh(); }, 5 * 60e3);
+  },
+  async refreshCrypto(){
+    const HS = window.HubStore, IC = window.InvestCore; if (this.cRunning) return; this.cRunning = true;
+    try { const inv = HS.row.investing, c = await IC.fetchCrypto(IC.derive(inv, HS.row.ledger), inv, HS.row.prices);
+      if (c) { const prices = { ...HS.row.prices, ...c }; await HS.save({ prices }); if (state.view==='hub') renderHub();
+        try { $('#invFrame').contentWindow && $('#invFrame').contentWindow.postMessage('fh-refresh', location.origin); } catch(e){} } }
+    catch(e) { console.error(e); }
+    this.cRunning = false;
   },
   async maybeRefresh(){
     if (DEMO) return;
     const HS = window.HubStore, IC = window.InvestCore;
     if (this.running || !HS.hasInvesting() || !navigator.onLine) return;
     const p = HS.row.prices; let tried = null; try { tried = localStorage.getItem('fh-px-attempt'); } catch(e){}
-    if (p && !p.partial && (p.day === IC.todayKey() || tried === IC.todayKey())) return;
+    if (p && !p.partial && (p.day === IC.todayKey() || tried === IC.todayKey())) { if (IC.cryptoDue(p)) await this.refreshCrypto(); return; }
     this.running = true;
     const inv = HS.row.investing, d = IC.derive(inv, HS.row.ledger);
     try {

@@ -138,7 +138,7 @@ async function fetchPrices(inv, d, keys, onProgress, prev, onPartial){
   const td = d.STOCKS.filter(s => s.src === "td"), av = d.STOCKS.filter(s => s.src === "av");
   const first = await waves(td.map(s => () => tdQuote(`${s.sym} (Twelve Data)`, { symbol:s.sym }).then(q => ({ s, q }))), 7);
   for(const { s, q } of first) if(q) quotes[s.sym] = q;
-  if(onPartial){ try { await onPartial({ cryptoEur:{...((prev&&prev.cryptoEur)||{}), ...cryptoEur}, quotes:{...((prev&&prev.quotes)||{}), ...quotes}, rates:{...((prev&&prev.rates)||{}), ...rates}, xagUsd: xagUsd ?? (prev&&prev.xagUsd) ?? null, xauUsd: xauUsd ?? (prev&&prev.xauUsd) ?? null, at:Date.now(), day:(prev&&prev.day)||null, complete:false, partial:true, log:[...LOG], feedWarnings:[] }); } catch(e){} }
+  if(onPartial){ try { await onPartial({ cryptoEur:{...((prev&&prev.cryptoEur)||{}), ...cryptoEur}, quotes:{...((prev&&prev.quotes)||{}), ...quotes}, rates:{...((prev&&prev.rates)||{}), ...rates}, xagUsd: xagUsd ?? (prev&&prev.xagUsd) ?? null, xauUsd: xauUsd ?? (prev&&prev.xauUsd) ?? null, at:Date.now(), cryptoAt: Object.keys(cryptoEur).length ? Date.now() : (prev && prev.cryptoAt) || null, day:(prev&&prev.day)||null, complete:false, partial:true, log:[...LOG], feedWarnings:[] }); } catch(e){} }
   for(let i = 0; i < av.length; i++){
     const s = av[i];
     say(`European quotes ${i+1} of ${av.length} (Alpha Vantage allows one per second)…`);
@@ -319,5 +319,22 @@ function migrate(inv){
   return changed ? { ...inv, stockMeta } : null;
 }
 
-window.InvestCore = { migrate, label: classLabel, posSnapIfDue, CLASSES, parseDate, monthKey, fmtDay, derive, fetchPrices, evaluate, snapshotIfDue, todayKey, toEur };
+// crypto moves all day and CoinGecko has no tight daily limit, so crypto is refreshed on its own every 15 minutes
+// (stocks keep the once-a-day refresh because of Alpha Vantage's 25 requests a day). Binance's EUR price is the backup.
+const CRYPTO_TTL = 15 * 60e3;
+const cryptoDue = prices => !prices || !prices.cryptoAt || Date.now() - prices.cryptoAt > CRYPTO_TTL;
+async function fetchCrypto(d, inv, prev){
+  const ids = Object.keys(d.CRYPTO || {}); if(!ids.length) return null;
+  const get = async url => { const r = await fetch(url); return { r, j: await r.json().catch(() => null) }; };
+  const out = { ...((prev && prev.cryptoEur) || {}) }, fresh = new Set();
+  try{ const { r, j } = await get(`https://api.coingecko.com/api/v3/simple/price?ids=${ids.join(",")}&vs_currencies=eur`);
+    if(r.ok) for(const id of ids) if(j && j[id] && typeof j[id].eur === "number"){ out[id] = j[id].eur; fresh.add(id); } }catch(e){}
+  const lab = (inv && inv.cryptoLabel) || {};
+  for(const id of ids){   // anything CoinGecko didn't give: Binance's EUR pair
+    if(fresh.has(id)) continue; const sym = (lab[id] || "").toUpperCase(); if(!sym || /^(USDT|USDC)$/.test(sym)) continue;
+    try{ const { r, j } = await get(`https://data-api.binance.vision/api/v3/ticker/price?symbol=${sym}EUR`); const v = r.ok && parseFloat(j && j.price); if(v > 0){ out[id] = v; fresh.add(id); } }catch(e){}
+  }
+  return fresh.size ? { cryptoEur: out, cryptoAt: Date.now() } : null;
+}
+window.InvestCore = { cryptoDue, fetchCrypto, migrate, label: classLabel, posSnapIfDue, CLASSES, parseDate, monthKey, fmtDay, derive, fetchPrices, evaluate, snapshotIfDue, todayKey, toEur };
 })();
