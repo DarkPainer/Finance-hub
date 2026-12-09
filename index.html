@@ -489,7 +489,7 @@ nav .fab{width:52px;height:52px;margin:-26px auto 0;border-radius:50%;background
 <script>
 (() => {
 const DEMO = /[?&]demo\b/.test(location.search) || location.hash === '#demo';
-const APP_VERSION = '2026-12-09 c';
+const APP_VERSION = '2026-12-09 d';
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1051,6 +1051,16 @@ function nwSeries(ev, pv){
   for (const m of months) if (m < now) out.push({ m, label: monthName(m,{month:'short'}), bank: bankByMonth[m], acct: acc(m), inv: invSnap[m] ?? null, pk: pkSnap[m] ?? null });
   const lb = HS && HS.latestBank ? HS.latestBank() : null;
   out.push({ m: 'now', label: 'Now', bank: lb ? lb.cents/100 : null, acct: acc('now'), inv: ev ? { Stocks:ev.live.Stocks, Crypto:ev.live.Crypto, Silver:ev.live.Silver, Vinyl:ev.live.Vinyl } : null, pk: pv ? pv.market : null });
+  // a month without a saved value for investments or Pokémon (tracking started later, or a broken save) borrows the
+  // nearest month's value, instead of counting as €0 and making net worth look like it dropped and jumped back
+  for (const k of ['inv', 'pk']) {
+    if (!out.some(d => d[k] != null)) continue;
+    for (let i = 0; i < out.length; i++) if (out[i][k] == null) {
+      let a = i - 1; while (a >= 0 && out[a][k] == null) a--;
+      let b = i + 1; while (b < out.length && out[b][k] == null) b++;
+      const src = a >= 0 ? out[a] : b < out.length ? out[b] : null; if (src) { out[i][k] = src[k]; out[i].filled = true; }
+    }
+  }
   return out.slice(-12);
 }
 function drawNW(series){
