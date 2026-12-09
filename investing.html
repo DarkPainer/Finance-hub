@@ -382,11 +382,11 @@ function paint(){
   if (!LOG.length && HS.row.prices && HS.row.prices.log) LOG = HS.row.prices.log;
   const C = COLORS();
   $('#bigV').textContent = eur(EV.liveTotal);
-  const pct = EV.prevTotal ? (EV.momAbs/EV.prevTotal*100).toFixed(1) : '0.0';
-  $('#bigD').innerHTML = EV.lastSnap ? `<span class="${EV.momAbs>=0?'pos':'neg'}">${sign(EV.momAbs)} (${pct}%)</span> since ${esc(EV.lastSnap)}` : '';
+  const CT = EV.chgTotal, pct = CT.pct != null ? (CT.pct>=0?'+':'−') + Math.abs(CT.pct).toFixed(1) : '0.0';
+  $('#bigD').innerHTML = EV.lastSnap ? `<span class="${CT.v>=0?'pos':'neg'}">${sign(CT.v)} (${pct}%)</span> since ${esc(EV.lastSnap)}, new money left out` : '';
   const tile = (k,v,s,cls) => `<div class="card tile"><div class="k">${k}</div><div class="v num ${cls||''}">${v}</div><div class="s">${s}</div></div>`;
   $('#kpis').innerHTML =
-    tile('Portfolio value', eur(EV.liveTotal), EV.lastSnap ? `${sign(EV.momAbs)} vs ${esc(EV.lastSnap)}` : '') +
+    tile('Portfolio value', eur(EV.liveTotal), EV.lastSnap ? `${sign(EV.chgTotal.v)} vs ${esc(EV.lastSnap)}` : '') +
     tile('New money invested', eur(EV.totalInvested), 'since ' + esc(EV.firstMonth)) +
     tile('Market movement', sign(EV.totalGrowth), 'value change excl. deposits', EV.totalGrowth>=0?'pos':'neg') +
     tile('Biggest mover', esc(EV.best.n), `${sign(EV.best.v)} since ${esc(EV.lastSnap||'')}`);

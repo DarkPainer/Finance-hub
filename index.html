@@ -489,7 +489,7 @@ nav .fab{width:52px;height:52px;margin:-26px auto 0;border-radius:50%;background
 <script>
 (() => {
 const DEMO = /[?&]demo\b/.test(location.search) || location.hash === '#demo';
-const APP_VERSION = '2026-12-09 b';
+const APP_VERSION = '2026-12-09 c';
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1043,7 +1043,7 @@ function nwSeries(ev, pv){
   for (const d of Object.keys(bank).sort()) bankByMonth[d.slice(0,7)] = bank[d]/100;
   const invSnap = {};
   for (const h of ((HS && HS.row && HS.row.investing && HS.row.investing.holdings) || [])) { const dt = IC.parseDate(h.date); if (isNaN(dt)) continue; const prev = monthKey(new Date(dt.getFullYear(), dt.getMonth()-1, 1)); invSnap[prev] = { Stocks:h.Stocks||0, Crypto:h.Crypto||0, Silver:h.Silver||0, Vinyl:h.Vinyl||0 }; }
-  const pkHist = (HS && HS.row && HS.row.pokemon_prices && HS.row.pokemon_prices.history) || {};
+  const pkHist = pkHistory();
   const pkSnap = {}; for (const [m, v] of Object.entries(pkHist)) pkSnap[addMonths(m, -1)] = v;
   const months = Object.keys(bankByMonth).sort();
   const now = monthKey(new Date());
@@ -1110,6 +1110,12 @@ function spark(vals, col, h){
   return `<svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="${col}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" points="${pts}"/></svg>`;
 }
 const chgTxt = (v, pct, tail) => v == null ? '' : `<span class="${v>=0?'pos2':'neg2'}">${v>=0?'▲':'▼'} ${eurR(Math.abs(v))}${pct!=null?` · ${pct>=0?'+':'−'}${Math.abs(pct).toFixed(1)}%`:''}</span>${tail?` <span style="color:var(--muted);font-weight:500">${tail}</span>`:''}`;
+// Pokémon month values, leaving out broken ones (e.g. a sync from an empty dashboard): zero, or far below the rest
+function pkHistory(){
+  const HS = window.HubStore, h = (HS && HS.row && HS.row.pokemon_prices && HS.row.pokemon_prices.history) || {}, pv = pokeView();
+  const vals = [...Object.values(h).filter(v => v > 0), ...(pv ? [pv.market] : [])].sort((a,b)=>a-b), med = vals.length ? vals[vals.length >> 1] : 0;
+  return Object.fromEntries(Object.entries(h).filter(([, v]) => v > 0 && v >= med * 0.2));
+}
 function missingStatement(){
   const now = new Date(), prev = addMonths(monthKey(now), -1);
   const HS = window.HubStore, bank = (HS && HS.row && HS.row.bank) || {};
@@ -1134,7 +1140,18 @@ function renderHub(){
     const total = parts.reduce((s,p)=>s+p[1],0), pos = parts.filter(p=>p[1]>0), posSum = pos.reduce((s,p)=>s+p[1],0) || 1;
     const series = bank ? nwSeries(ev, pv) : [];
     const tot = d => (d.bank||0) + (d.acct||0) + (d.inv ? Object.values(d.inv).reduce((a,b)=>a+b,0) : 0) + (d.pk||0);
-    const vals = series.map(tot), prev = vals.length > 1 ? vals[vals.length-2] : null, dlt = prev != null ? total - prev : null;
+    const vals = series.map(tot);
+    let prev = vals.length > 1 ? vals[vals.length-2] : null;
+    // investments at the start of the month = today's value minus this month's price move and minus money put in this
+    // month (by trade date), so trades logged late don't look like growth
+    if (prev != null && ev && ev.chgTotal && Object.values(ev.change).some(c => c.byPrice)) {
+      const IC = window.InvestCore, inv = HS.row.investing, D = IC.derive(inv, HS.row.ledger), m0 = new Date(); m0.setDate(1); m0.setHours(0,0,0,0);
+      const inMonth = D.LEDGER.filter(t => IC.parseDate(t.date) >= m0).reduce((a, t) => a + (Number(t.eur) || 0), 0);
+      const invNow = ['Stocks','Crypto','Silver','Vinyl'].reduce((a, c) => a + (ev.live[c] || 0), 0);
+      const p0 = series[series.length-2];
+      prev = (p0.bank||0) + (p0.acct||0) + (p0.pk||0) + invNow - ev.chgTotal.v - inMonth;
+    }
+    const dlt = prev != null ? total - prev : null;
     nw.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="tot num">${eurR(total)}</span><span class="chg num">${chgTxt(dlt, prev ? dlt/prev*100 : null, 'vs last month')}</span></div>
       ${vals.length > 1 ? `<div class="spark">${spark([...vals.slice(0,-1), total], 'var(--accent)', 46)}</div>` : ''}
       <div class="stack">${pos.map(p=>`<i style="width:${p[1]/posSum*100}%;background:${p[2]}" title="${esc(p[0])}"></i>`).join('')}</div>
@@ -1157,7 +1174,7 @@ function renderHub(){
   if (ev) {
     for (const [c, key] of [['Crypto','crypto'],['Stocks','stocks']]) { const ch = ev.change[c]; tileHtml.push(tileOf(c, CLS_COL[c], ev.live[c], ch.v, ch.pct, ev.series.map(h => h[c] || 0), key)); }
   }
-  if (pv) { const ph = (HS.row.pokemon_prices && HS.row.pokemon_prices.history) || {}, hk = Object.keys(ph).sort(), last = hk.length ? ph[hk[hk.length-1]] : null;
+  if (pv) { const ph = pkHistory(), hk = Object.keys(ph).sort(), last = hk.length ? ph[hk[hk.length-1]] : null;   // this month's start value, or the latest good one
     tileHtml.push(tileOf('Pokémon', 'var(--c-pokemon)', pv.market, last != null ? pv.market - last : null, last ? (pv.market/last - 1) * 100 : null, [...hk.map(k => ph[k]), pv.market], 'pokemon')); }
   if (ev && ev.live.Silver) { const ch = ev.change.Silver; tileHtml.push(tileOf('Metal', CLS_COL.Silver, ev.live.Silver, ch.v, ch.pct, ev.series.map(h => h.Silver || 0), 'metal')); }
   $('#hubTiles').innerHTML = tileHtml.join('');
@@ -1216,7 +1233,8 @@ const Hub = {
         async part => { HS.row = { ...HS.row, pokemon_prices: part }; try { await HS.save({ pokemon_prices: part }); } catch(e){} if (state.view==='hub') renderHub(); });
       try { localStorage.setItem('fh-pk-attempt', PC.todayKey()); } catch(e){}
       const mk = monthKey(new Date()); cache.history = { ...((c && c.history) || {}), ...(cache.history || {}) };
-      if (cache.history[mk] == null) cache.history[mk] = Math.round(PC.value(pk, cache).market);
+      const mv = Math.round(PC.value(pk, cache).market), cur = cache.history[mk];
+      if (mv > 0 && (cur == null || cur < mv * 0.2)) cache.history[mk] = mv;   // never record an empty stock list; replace one that was
       await HS.save({ pokemon_prices: cache });
     } catch(e) { console.error(e); }
     this.pkMsg = ''; this.pkRunning = false; if (state.view==='hub') renderHub();

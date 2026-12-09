@@ -315,7 +315,10 @@ function evaluate(inv, d, prices, ov, opts){
     }
     for(const c of Object.keys(acc)) change[c] = { v: acc[c].v, pct: acc[c].base ? acc[c].v / acc[c].base * 100 : null, added: change[c] ? change[c].added : 0, byPrice: true };
   }
-  return { rows, live, liveTotal, series, totals, cum, totalInvested, prevTotal, momAbs, lastSnap, growth, glabels, totalGrowth, profit, best, warnings, change,
+  // the whole portfolio, the same way (new money left out)
+  let tv = 0, tb = 0; for(const c of CL){ if(!change[c]) continue; tv += change[c].v; tb += change[c].pct ? change[c].v / change[c].pct * 100 : (lastH[c] || 0); }
+  const chgTotal = { v: tv, pct: tb ? tv / tb * 100 : null };
+  return { rows, live, liveTotal, series, totals, cum, totalInvested, prevTotal, momAbs, lastSnap, growth, glabels, totalGrowth, profit, best, warnings, change, chgTotal,
     firstMonth: d.invested.length ? d.invested[0].month : "" };
 }
 
