@@ -292,6 +292,29 @@ function evaluate(inv, d, prices, ov, opts){
     const u1 = q ? r.val / q : r.val;
     r.chg = q ? (u1 - u0) * q : (u1 - u0); r.chgPct = u0 ? (u1/u0 - 1) * 100 : null; r.chgSince = ps.date;
   }
+  // Better "this month" per class when this month's unit prices are known: the price move on what you held at the
+  // start of the month, plus the result on what you bought since. This doesn't depend on when a trade was logged
+  // or whether the month-start total already included it.
+  if(ps && ps.month === nowMonth && ps.units){
+    const psDay = parseDate(ps.date), acc = {};
+    const assetOf = r => r.key.startsWith("crypto:") ? r.key.slice(7) : r.key.startsWith("stock:") ? r.key.slice(6) : r.key;
+    for(const r of rows){
+      if(r.val == null || r.key === "cash" || !CL.includes(r.cls)) continue;
+      const a = acc[r.cls] ||= { v: 0, base: 0 };
+      const T = d.LEDGER.filter(t => t.cls === r.cls && String(t.asset).toLowerCase() === String(assetOf(r)).toLowerCase());
+      if(typeof r.qty !== "number"){   // a total (vinyl): value change minus money put in since
+        const eNew = T.filter(t => parseDate(t.date) >= psDay).reduce((x, t) => x + (Number(t.eur) || 0), 0), u0 = ps.units[r.key];
+        if(u0 != null){ a.v += r.val - u0 - eNew; a.base += u0; } continue;
+      }
+      const conv = (r.key === "silver" || r.key === "gold") ? 1 / GRAMS_PER_TROY_OZ : 1;   // ledger in grams, row in oz
+      const u1 = r.qty ? r.val / r.qty : 0;
+      let qNew = 0, eNew = 0, qAll = 0, eAll = 0;
+      for(const t of T){ const q = (Number(t.qty) || 0) * conv, e = Number(t.eur) || 0; if(parseDate(t.date) >= psDay){ qNew += q; eNew += e; } if(q > 0){ qAll += q; eAll += e; } }
+      const qOld = r.qty - qNew, u0 = ps.units[r.key] ?? (qAll ? eAll / qAll : u1);   // no month-start price: use what you paid
+      a.v += qOld * (u1 - u0) + (qNew * u1 - eNew); a.base += Math.max(0, qOld) * u0 + Math.max(0, eNew);
+    }
+    for(const c of Object.keys(acc)) change[c] = { v: acc[c].v, pct: acc[c].base ? acc[c].v / acc[c].base * 100 : null, added: change[c] ? change[c].added : 0, byPrice: true };
+  }
   return { rows, live, liveTotal, series, totals, cum, totalInvested, prevTotal, momAbs, lastSnap, growth, glabels, totalGrowth, profit, best, warnings, change,
     firstMonth: d.invested.length ? d.invested[0].month : "" };
 }
