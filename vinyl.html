@@ -87,7 +87,7 @@ button,select,input{font:inherit;color:inherit}
   <main id="main" class="hidden">
     <section class="sec"><div class="tiles" id="tiles"></div></section>
 
-    <section class="sec"><h2>Value over time</h2><div class="card">
+    <section class="sec"><h2>Price change</h2><div class="card">
       <div class="seg" id="seg"><button data-g="genres" class="on">Genre</button><button data-g="decades">Decade</button></div>
       <div class="legend" id="legend"></div>
       <div class="chartbox"><canvas id="cLine"></canvas></div>
@@ -176,15 +176,19 @@ function paintGroups(){
   const lines = main.map((g, i) => ({ ...g, col: cols[i] }));
   if (rest.length) lines.push(rest.reduce((o, g) => { o.n += g.n; o.now += g.now; o.base += g.base; o.chg += g.chg; for (const [m, x] of Object.entries(g.series)) o.series[m] = (o.series[m]||0) + x; return o; }, { key:'Other', n:0, now:0, base:0, chg:0, series:{}, col: css('--s7') }));
   lines.forEach(l => { l.pct = l.base ? l.chg / l.base * 100 : null; });
-  const months = [...S.months, 'now'];
+  const months = [...S.cmpMonths, 'now'];   // % change since the first comparable month, so small genres are readable next to big ones
   $('#legend').innerHTML = lines.map(l => `<span><i style="background:${l.col}"></i>${esc(l.key)}</span>`).join('');
   if (chart) chart.destroy();
   Chart.defaults.color = css('--text-2'); Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
-  chart = new Chart($('#cLine'), { type:'line', data:{ labels: months.map(mLabel), datasets: lines.map(l => ({ label:l.key, data: months.map(m => m === 'now' ? l.now : (l.series[m] ?? null)), borderColor:l.col, backgroundColor:l.col, borderWidth:2, pointRadius:3, tension:.3, spanGaps:true })) },
-    options:{ maintainAspectRatio:false, animation:false, interaction:{mode:'index',intersect:false}, plugins:{ legend:{display:false}, tooltip:{ callbacks:{ label: c => ` ${c.dataset.label}: ${money(c.parsed.y)}` } } },
-      scales:{ x:{ grid:{display:false} }, y:{ grid:{color:css('--line')}, ticks:{ callback: v => money(v) } } } } });
-  $('#lineNote').textContent = S.months.length < 2 ? 'Discogs has no price history, so each line starts with this month’s snapshot and gains a point every month.' : '';
-  $('#rankTitle').textContent = (group === 'genres' ? 'Genres' : 'Decades') + ' this month';
+  for (const l of lines) if (l.key === 'Other' && rest.length) {   // index for the merged rest: value-weighted
+    l.idx = {}; for (const m of months) { let w = 0, x = 0; for (const g of rest) if (g.idx && g.idx[m] != null) { w += g.now; x += g.now * g.idx[m]; } if (w) l.idx[m] = x / w; }
+    l.sincePct = Object.keys(l.idx).length > 1 ? l.idx.now : null; }
+  chart = new Chart($('#cLine'), { type:'line', data:{ labels: months.map(mLabel), datasets: lines.map(l => ({ label:l.key, data: months.map(m => l.idx ? (l.idx[m] ?? null) : null), borderColor:l.col, backgroundColor:l.col, borderWidth:2, pointRadius:3, tension:.3, spanGaps:true })) },
+    options:{ maintainAspectRatio:false, animation:false, interaction:{mode:'index',intersect:false}, plugins:{ legend:{display:false}, tooltip:{ callbacks:{ label: c => { const l = lines[c.datasetIndex]; return ` ${c.dataset.label}: ${pct(c.parsed.y)}${months[c.dataIndex]==='now' ? ' · ' + money(l.now) : ''}`; } } } },
+      scales:{ x:{ grid:{display:false} }, y:{ grid:{ color: c => c.tick.value === 0 ? css('--muted') : css('--line') }, ticks:{ callback: v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(Math.abs(v) < 10 ? 1 : 0) + '%' } } } } });
+  $('#lineNote').textContent = S.cmpMonths.length < 1 ? 'Price change per group, same records only. Lines start with this month’s snapshot and gain a point every month.' : `Price change since ${mLabel(S.cmpMonths[0])}, comparing the same records, so buying more doesn’t count as a rise.`;
+  $('#rankTitle').textContent = (group === 'genres' ? 'Genres' : 'Decades') + (S.cmpMonths.length ? ` · change since ${mLabel(S.cmpMonths[0])}` : ' this month');
+  for (const l of lines) if (l.sincePct != null) l.pct = l.sincePct;   // show the change since the first comparable month
   const ranked = lines.slice().sort((a,b) => (b.pct ?? -1e9) - (a.pct ?? -1e9));
   $('#rank').innerHTML = ranked.map(l => `<div class="grow"><span class="dot" style="background:${l.col}"></span><span>${esc(l.key)}<small>${l.n} record${l.n===1?'':'s'} · ${S.total ? Math.round(l.now / S.total * 100) : 0}% of value</small></span><span class="v num">${money(l.now)}</span><span class="c num ${l.pct==null?'':l.pct>=0?'pos':'neg'}">${l.pct==null?'—':pct(l.pct)}</span></div>`).join('')
     + (ranked.every(l => l.pct == null) ? '<p class="note">Changes per group appear after the next weekly price check.</p>' : '');

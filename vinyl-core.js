@@ -97,7 +97,7 @@ async function refresh(user, token, prev, say, checkpoint, force){
   if (v.cursor >= keys.length) {
     v.partial = false; v.cursor = 0; v.lastFull = Date.now(); v.error = v.error || null;
     const mk = monthKey();
-    if (!v.history[mk]) { v.history[mk] = Object.fromEntries(Object.entries(v.prices).map(([k, x]) => [k, x.p])); v.snapAt = v.snapAt || {}; v.snapAt[mk] = v.lastFull; }
+    if (!v.history[mk]) { v.history[mk] = Object.fromEntries(Object.entries(v.prices).map(([k, x]) => [k, x.p])); v.snapAt = v.snapAt || {}; v.snapAt[mk] = v.lastFull; v.histMethod = { ...(v.histMethod || {}), [mk]: METHOD }; }
   }
   return v;
 }
@@ -124,15 +124,29 @@ function summary(v){
   const base = withChg.reduce((s,r) => s + (r.price - r.chg), 0), chg = withChg.reduce((s,r) => s + r.chg, 0);
   // per group: value now and per monthly snapshot
   const months = Object.keys(v.history || {}).sort();
+  // months priced the current way (the rule changed in Dec 2026; earlier months aren't comparable)
+  const methodOf = m => (v.histMethod && v.histMethod[m]) || (m >= '2026-12' ? METHOD : 1);
+  const cmpMonths = months.filter(m => methodOf(m) === METHOD);
   function groups(field){
     const g = {};
     for (const r of rows) { const k = r[field]; (g[k] ||= { key:k, n:0, now:0, base:0, chg:0, series:{} }); g[k].n++; if (r.price != null) g[k].now += r.price; if (r.chg != null) { g[k].chg += r.chg; g[k].base += r.price - r.chg; } }
     for (const m of months) { const h = v.history[m]; for (const r of rows) { const p = h[r.key]; if (p != null) { const G = g[r[field]]; G.series[m] = (G.series[m] || 0) + p; } } }
+    // price index per group: month to month, only records priced in both months, so buying more records isn't growth
+    const pts = [...cmpMonths.map(m => [m, v.history[m]]), ['now', Object.fromEntries(rows.filter(r => r.price != null && r.src !== 'own').map(r => [r.key, r.price]))]];
+    for (const G of Object.values(g)) {
+      G.idx = {}; let level = 0, prev = null;
+      for (const [m, h] of pts) {
+        if (prev) { let a = 0, b = 0; for (const r of rows) if (r[field] === G.key && h[r.key] != null && prev[r.key] != null) { a += h[r.key]; b += prev[r.key]; }
+          if (b) level = (1 + level / 100) * (a / b) * 100 - 100; }
+        if (Object.keys(h).length) { G.idx[m] = level; prev = h; }
+      }
+      G.sincePct = Object.keys(G.idx).length > 1 ? G.idx.now : null;
+    }
     return Object.values(g).map(x => ({ ...x, pct: x.base ? x.chg / x.base * 100 : null })).sort((a,b) => b.now - a.now);
   }
   const src = { suggested: priced.filter(r => r.src==='suggested').length, lowest: priced.filter(r => r.src==='lowest').length };
   return { src, suggestErr: v.suggestErr || null, rows, total, count: rows.length, pricedCount: priced.length, chg: withChg.length ? chg : null, chgPct: base ? chg / base * 100 : null, snapMonth: snap ? mk : null,
-    genres: groups('genre'), decades: groups('decade'), months, currency: v.currency || 'EUR', lastFull: v.lastFull, partial: v.partial, cursor: v.cursor, stats: v.stats, error: v.error, log: v.log || [] };
+    genres: groups('genre'), decades: groups('decade'), months, cmpMonths, currency: v.currency || 'EUR', lastFull: v.lastFull, partial: v.partial, cursor: v.cursor, stats: v.stats, error: v.error, log: v.log || [] };
 }
 
 // The collection's value comes from Discogs' own collection value (median of actual sales per record).
