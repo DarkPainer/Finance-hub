@@ -153,6 +153,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 .nw .leg{display:flex;flex-wrap:wrap;gap:3px 10px;font-size:11px;color:var(--text-2);margin-top:6px}
 .nw .leg i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px}
 .nw .more{background:none;border:0;color:var(--accent);font-size:13px;padding:8px 0 0;cursor:pointer}
+.nwleg button{background:none;border:0;padding:4px 0;font:inherit;color:inherit;cursor:pointer;display:inline-flex;align-items:center}
+.nwleg button.off{opacity:.4;text-decoration:line-through}
 .halert{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn);font-size:13px;font-weight:600;margin-bottom:8px;border:0;width:100%;text-align:left;cursor:pointer}
 .halert span{flex:1;color:var(--text)} .halert b{color:var(--warn)}
 .sthero{padding:14px}
@@ -489,7 +491,7 @@ nav .fab{width:52px;height:52px;margin:-26px auto 0;border-radius:50%;background
 <script>
 (() => {
 const DEMO = /[?&]demo\b/.test(location.search) || location.hash === '#demo';
-const APP_VERSION = '2026-12-09 e';
+const APP_VERSION = '2026-12-09 f';
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1063,12 +1065,16 @@ function nwSeries(ev, pv){
   }
   return out.slice(-12);
 }
+// parts left out of the month-by-month bars (remembered on this device)
+const nwHidden = () => { try { return new Set(JSON.parse(localStorage.getItem('fh-nw-hide') || '[]')); } catch(e){ return new Set(); } };
+function toggleNwPart(n){ const h = nwHidden(); h.has(n) ? h.delete(n) : h.add(n); try { localStorage.setItem('fh-nw-hide', JSON.stringify([...h])); } catch(e){} renderHub(); }
 function drawNW(series){
   if (series.length < 2) return '<div class="note" style="margin-top:10px">The chart fills in as you import more statements: one bar per month, built from that month’s closing bank balance plus your investments and Pokémon at the turn of the month.</div>';
   const W = 520, H = 170, pl = 40, pr = 6, pt = 18, pb = 22;
-  const invSum = d => d.inv ? Object.values(d.inv).reduce((a,b)=>a+b,0) : 0;
-  const tot = d => (d.bank||0) + (d.acct||0) + invSum(d) + (d.pk||0);
+  const hide = nwHidden();
   const PARTS = [['Rabobank', d => d.bank, 'var(--c-bank)'], ['Savings', d => d.acct, 'var(--c-acct)'], ['Stocks', d => d.inv && d.inv.Stocks, 'var(--c-stocks)'], ['Crypto', d => d.inv && d.inv.Crypto, 'var(--c-crypto)'], ['Metal', d => d.inv && d.inv.Silver, 'var(--c-silver)'], ['Vinyl', d => d.inv && d.inv.Vinyl, 'var(--c-vinyl)'], ['Pokémon', d => d.pk, 'var(--c-pokemon)']];
+  const shown = PARTS.filter(([n]) => !hide.has(n));   // tap a name in the legend to leave it out of the bars
+  const tot = d => shown.reduce((a, [, f]) => a + (f(d) || 0), 0);
   const max = Math.max(1, ...series.map(tot)); const step = niceStep(max/3); const top = Math.ceil(max/step)*step;
   const y = v => pt + (H-pt-pb) * (1 - v/top);
   const gw = (W-pl-pr)/series.length, bw = Math.min(46, gw*0.62);
@@ -1076,18 +1082,16 @@ function drawNW(series){
   for (let v = 0; v <= top; v += step) svg += `<line x1="${pl}" x2="${W-pr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${pl-5}" y="${y(v)+4}" text-anchor="end" font-size="10" fill="var(--muted)">€${v>=1000?(v/1000)+'k':v}</text>`;
   series.forEach((d, i) => {
     const x = pl + gw*i + (gw-bw)/2; let acc = 0;
-    const segs = PARTS.map(([n, f, col]) => [f(d) || 0, col]).filter(([v]) => v > 0);
+    const segs = shown.map(([n, f, col]) => [f(d) || 0, col]).filter(([v]) => v > 0);
     segs.forEach(([v, col], j) => { const y0 = y(acc), y1 = y(acc + v); acc += v; const last = j === segs.length-1;
       svg += last ? `<path d="M${x},${y0} V${y1+4} q0,-4 4,-4 h${bw-8} q4,0 4,4 V${y0} Z" fill="${col}"/>` : `<rect x="${x}" y="${y1}" width="${bw}" height="${Math.max(0, y0-y1-2)}" fill="${col}"/>`; });
-    const missing = (d.inv == null) || (d.pk == null);
+    const missing = false;
     svg += `<text x="${x+bw/2}" y="${y(acc)-5}" text-anchor="middle" font-size="10" font-weight="600" fill="var(--text)">€${(Math.round(acc/100)/10).toLocaleString('nl-NL')}k</text>`;
     svg += `<text x="${x+bw/2}" y="${H-6}" text-anchor="middle" font-size="11" fill="var(--text-2)">${esc(d.label)}${missing?'*':''}</text>`;
   });
   svg += '</svg>';
-  const anyMissing = series.some(d => d.inv == null || d.pk == null);
-  return `<div style="margin-top:12px;font-size:12px;color:var(--text-2);font-weight:600">Net worth per month</div>${svg}
-    <div class="legend" style="padding:0;margin-top:2px">${PARTS.filter(([n, f]) => series.some(d => (f(d)||0) > 0)).map(([n, f, col]) => `<span><i style="background:${col}"></i>${n}</span>`).join('')}</div>
-    ${anyMissing ? '<div class="note" style="margin-top:4px">* not every part had a snapshot that month</div>' : ''}`;
+  return `<div style="margin-top:12px;font-size:12px;color:var(--text-2);font-weight:600">Net worth per month${hide.size ? ` <span style="font-weight:500;color:var(--muted)">· without ${[...hide].join(', ')}</span>` : ''}</div>${svg}
+    <div class="legend nwleg" style="padding:0;margin-top:2px">${PARTS.filter(([n, f]) => series.some(d => (f(d)||0) > 0)).map(([n, f, col]) => `<button data-nwp="${esc(n)}" class="${hide.has(n)?'off':''}" aria-pressed="${!hide.has(n)}"><i style="background:${col}"></i>${n}</button>`).join('')}</div>`;
 }
 // savings: one starting balance + date (investing.accounts[0]); kept up to date from imported transfers to/from savings
 const acctList = () => { const HS = window.HubStore; return (HS && HS.row && HS.row.investing && HS.row.investing.accounts) || []; };
@@ -1168,6 +1172,7 @@ function renderHub(){
       <div class="leg">${pos.map(p=>`<span><i style="background:${p[2]}"></i>${esc(p[0])} ${Math.round(p[1]/posSum*100)}%</span>`).join('')}</div>
       ${series.length > 1 ? `<button class="more" id="nwMore">${nwShowBars ? 'Hide' : 'Show'} month by month ${nwShowBars ? '▴' : '▾'}</button>${nwShowBars ? drawNW(series) : ''}` : ''}`;
     const nm = $('#nwMore'); if (nm) nm.onclick = () => { nwShowBars = !nwShowBars; renderHub(); };
+    $$('#nwCard [data-nwp]').forEach(b => b.onclick = () => toggleNwPart(b.dataset.nwp));
   }
   // ---- alerts: only when something needs doing
   const al = [], ms = missingStatement();
