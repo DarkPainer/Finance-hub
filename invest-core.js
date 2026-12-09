@@ -33,7 +33,7 @@ function derive(inv, ledgerIn){
     const d = isoDay(b.date); if(isNaN(d) || d <= baseDay || !(b.qty > 0)) continue;
     const s = b.side === "sell" ? -1 : 1;
     const dup = (ledgerIn || []).some(t => t.cls === "Crypto" && t.asset === b.coin && Math.abs(isoDay(t.date) - d) < 864e5 * 1.5 && Math.abs(Math.abs(t.qty) - b.qty) <= b.qty * 0.01 && Math.sign(t.qty) === s);
-    if(!dup) extra.push({ date: b.date, cls: "Crypto", asset: b.coin, qty: s * b.qty, eur: s * b.eur, fromTrades: true });
+    if(!dup) extra.push({ date: b.date, cls: "Crypto", asset: b.coin, qty: s * b.qty, eur: s * b.eur, fromTrades: true, ...(b.added ? { added: b.added } : {}) });
   }
   for(const t of [...(ledgerIn || []), ...extra]){
     const d = parseDate(t.date);
@@ -256,7 +256,10 @@ function evaluate(inv, d, prices, ov, opts){
   const lastSnap = holdings.length ? holdings[holdings.length-1].date : null;
   const lastSnapDay = lastSnap ? parseDate(lastSnap) : d.baseDay;
   const sinceSnap = { Crypto:0, Stocks:0, Vinyl:0, Silver:0 };
-  for(const t of d.LEDGER) if(parseDate(t.date) >= lastSnapDay && t.cls in sinceSnap) sinceSnap[t.cls] += Number(t.eur) || 0;
+  // money in since the month-start snapshot: trades dated after it, and trades logged after it (even with an earlier
+  // date — the snapshot didn't include them, so their value would otherwise look like a gain)
+  const snapEnd = +lastSnapDay + 864e5;
+  for(const t of d.LEDGER) if((parseDate(t.date) >= lastSnapDay || (t.added && t.added > snapEnd)) && t.cls in sinceSnap) sinceSnap[t.cls] += Number(t.eur) || 0;
   const growth = [], glabels = [];
   for(let i = 1; i < series.length; i++){
     glabels.push(series[i].date);

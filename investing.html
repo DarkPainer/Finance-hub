@@ -576,7 +576,7 @@ $('#plFile').onchange = async e => {
   for (const t of add) { const sym = map[t.isin], d = Date.UTC(+t.date.slice(0,4), +t.date.slice(5,7)-1, +t.date.slice(8,10));
     if (!sym || d <= bd) continue;
     if (L.some(x => x.cls === 'Stocks' && x.asset === sym && x.date === t.date && Math.abs(x.qty - t.qty) < 1e-9)) continue;
-    L.push({ date: t.date, cls: 'Stocks', asset: sym, qty: t.qty, eur: +t.eur.toFixed(2) }); led++; }
+    L.push({ date: t.date, cls: 'Stocks', asset: sym, qty: t.qty, eur: +t.eur.toFixed(2), added: Date.now() }); led++; }
   try { await HS.save({ investing: { ...inv, stockTrades: all, isinMap: map }, ...(led ? { ledger: L } : {}) });
     msg(`${add.length} new trade${add.length===1?'':'s'} added${trades.length > add.length ? ` (${trades.length - add.length} already there)` : ''}${led ? ` · ${led} after ${esc(inv.baseline.date)} added to your holdings` : ''} ✓`, true);
     paintLinks(); paintPlEntry(); plPaint(true); plLoad(); if (led) paint && paint();
@@ -624,7 +624,7 @@ $('#cxAdd').onclick = async () => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !(qty > 0) || !(a > 0)) { $('#cxMsg').innerHTML = '<span class="neg">Fill in the date, amount and what you paid.</span>'; return; }
   let v; try { v = await toEur(a, cur, date); } catch(err) { $('#cxMsg').innerHTML = `<span class="neg">${esc(err.message)}</span>`; return; }
   cxCoin = coin; $('#cxQty').value = ''; $('#cxEur').value = '';
-  saveBuys([...(HS.row.investing.buys || []), { id:newId(), coin, date, qty, ...v, ...(sell ? { side:'sell' } : {}) }], `${sell ? 'Sell' : 'Buy'} added${v.usdt ? ` (${v.usdt} USDT = ${eur(v.eur)})` : ''} ✓`);
+  saveBuys([...(HS.row.investing.buys || []), { id:newId(), coin, date, qty, added: Date.now(), ...v, ...(sell ? { side:'sell' } : {}) }], `${sell ? 'Sell' : 'Buy'} added${v.usdt ? ` (${v.usdt} USDT = ${eur(v.eur)})` : ''} ✓`);
 };
 $('#cxSide').onchange = () => { $('#cxEurL').textContent = $('#cxSide').value === 'sell' ? 'Received (after fees)' : 'Paid (incl. fees)'; };
 $('#cxImport').onclick = async () => {
@@ -636,7 +636,7 @@ $('#cxImport').onclick = async () => {
   try { for (const b of ok) { const { amt, cur, ...rest } = b; conv.push({ ...rest, ...(await toEur(amt, cur || $('#cxCur').value, b.date)) }); } }
   catch(err) { $('#cxMsg').innerHTML = `<span class="neg">${esc(err.message)}</span>`; return; }
   const key = b => `${b.coin}|${b.date}|${b.qty}|${b.eur}|${b.side||''}`, have = new Set((HS.row.investing.buys || []).map(key));
-  const add = conv.filter(b => !have.has(key(b))).map(b => ({ id:newId(), ...b }));
+  const add = conv.filter(b => !have.has(key(b))).map(b => ({ id:newId(), added: Date.now(), ...b }));
   $('#cxPaste').value = bad.join('\n');
   if (add.length) cxCoin = add[0].coin;
   saveBuys([...(HS.row.investing.buys || []), ...add], `${add.length} trade${add.length===1?'':'s'} added${conv.length>add.length?` (${conv.length-add.length} already there)`:''}${bad.length?` · ${bad.length} line${bad.length>1?'s':''} not understood, left in the box`:''}`);
@@ -698,7 +698,7 @@ $('#lgAdd').onclick = async () => {
   if (cls==='Silver' && !['silver','gold'].includes(asset.toLowerCase())) return msg('For Metal, the asset is silver or gold.');
   if (cls==='Stocks' && !(inv.stockMeta||[]).some(s=>s.sym===asset)) return msg(`${esc(asset)} isn’t a known stock yet — add it under “Add a new stock” first.`);
   $('#lgAdd').disabled = true;
-  try { await HS.save({ ledger: [...(HS.row.ledger||[]), { date, cls, asset, qty, eur:amt, ...(usdt != null ? { usdt } : {}) }] }); $('#lgQty').value=''; $('#lgEur').value=''; msg(usdt != null ? `Added (${Math.abs(usdt)} USDT = ${eur(Math.abs(amt))}) ✓` : 'Added ✓', true); }
+  try { await HS.save({ ledger: [...(HS.row.ledger||[]), { date, cls, asset, qty, eur:amt, added: Date.now(), ...(usdt != null ? { usdt } : {}) }] }); $('#lgQty').value=''; $('#lgEur').value=''; msg(usdt != null ? `Added (${Math.abs(usdt)} USDT = ${eur(Math.abs(amt))}) ✓` : 'Added ✓', true); }
   catch(e){ msg('Couldn’t save: ' + esc(e.message)); }
   $('#lgAdd').disabled = false; paint();
 };
