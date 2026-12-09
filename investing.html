@@ -482,6 +482,17 @@ function plLive(){
   const stocks = {}; for (const r of (EV && EV.rows) || []) if (r.cls === 'Stocks' && r.val != null && r.qty > 0) stocks[r.name.split(' · ')[0]] = r.val / r.qty;
   return { stocks, crypto: (HS.row.prices && HS.row.prices.cryptoEur) || {} };
 }
+// metal for the P&L: grams at the baseline, logged trades after it, and euros put in per month before it
+function plMetalInputs(){
+  const inv = HS.row.investing, B = inv.baseline || {}, bd = baseDayUTC();
+  const trades = (HS.row.ledger || []).filter(t => t.cls === 'Silver' && ['silver','gold'].includes(String(t.asset).toLowerCase()))
+    .map(t => ({ metal: String(t.asset).toLowerCase(), date: /^\d{4}-\d{2}-\d{2}$/.test(t.date) ? t.date : new Date(IC.parseDate(t.date)).toISOString().slice(0,10), qty: Number(t.qty) || 0, eur: Number(t.eur) || 0 }));
+  const MON = { Jan:0, Feb:1, Mar:2, Apr:3, May:4, Jun:5, Jul:6, Aug:7, Sep:8, Oct:9, Nov:10, Dec:11 };
+  const monthly = (inv.investedHistory || []).map(h => { const [m, y] = String(h.month).split(' '); return MON[m] == null ? null : { t: Date.UTC(+y, MON[m], 15), eur: Number(h.Silver) || 0 }; })
+    .filter(x => x && x.eur > 0 && x.t <= bd).map(x => ({ date: new Date(x.t).toISOString().slice(0,10), eur: x.eur }));
+  const live = {}; for (const r of (EV && EV.rows) || []) if ((r.key === 'silver' || r.key === 'gold') && r.val != null && r.qty) live[r.key] = r.val / r.qty / 31.1034768;
+  return { base: { silver: B.silverGrams || 0, gold: B.goldGrams || 0 }, trades, monthly, live, usdEur: (HS.row.prices && HS.row.prices.rates && HS.row.prices.rates.USD) || null };
+}
 function plCryptoInputs(){
   const inv = HS.row.investing, ids = new Set([...Object.keys(inv.baseline.crypto || {}), ...(inv.buys || []).map(b => b.coin)]), trades = {}, candles = {};
   for (const id of ids) { trades[id] = CX.buysFor(inv, HS.row.ledger, id); const c = cxData[id]; if (c && c.pts) candles[id] = c.pts; }
@@ -494,7 +505,8 @@ async function plLoad(){
   try {
     for (const id of ci.ids) if (!cxData[id] && !/^(usd-coin|tether)$/.test(id)) { $('#plNote').textContent = `Loading ${cxLabel(id)} prices…`; cxData[id] = await CX.history(id, cxLabel(id)); }
     const ins = PL.instruments(inv.stockTrades || []);
-    await PL.ensureHistory({ ins, map: inv.isinMap || {}, meta: inv.stockMeta, keys: HS.row.api_keys || {}, held: sym => (D.STOCKS || []).some(s => s.sym === sym),
+    const mi = plMetalInputs();
+    await PL.ensureHistory({ metals: [...(mi.base.silver || mi.trades.some(t => t.metal === 'silver') ? ['SILVER'] : []), ...(mi.base.gold || mi.trades.some(t => t.metal === 'gold') ? ['GOLD'] : [])], ins, map: inv.isinMap || {}, meta: inv.stockMeta, keys: HS.row.api_keys || {}, held: sym => (D.STOCKS || []).some(s => s.sym === sym),
       onStep: (n, t) => { $('#plNote').textContent = `Loading weekly stock prices ${n}/${t}…`; plPaint(true); } });
   } finally { plBusy = false; }
   if (plAgain) return plLoad();
@@ -503,9 +515,10 @@ async function plLoad(){
 function plPaint(loading){
   const inv = HS.row.investing, ci = plCryptoInputs();
   plRes = window.__pl = PL.compute({ stockTrades: inv.stockTrades || [], isinMap: inv.isinMap || {}, stockMeta: inv.stockMeta, live: plLive(),
-    cryptoTrades: ci.trades, cryptoBase: inv.baseline.crypto || {}, cryptoCandles: ci.candles, baseDay: baseDayUTC() });
-  const has = { Stocks: (inv.stockTrades || []).length > 0, Crypto: Object.values(ci.trades).some(t => t.length) };
-  const clsList = ['Total', ...['Stocks','Crypto'].filter(k => has[k])]; if (!clsList.includes(plCls)) plCls = 'Total';
+    cryptoTrades: ci.trades, cryptoBase: inv.baseline.crypto || {}, cryptoCandles: ci.candles, baseDay: baseDayUTC(), metal: plMetalInputs() });
+  const mi = plMetalInputs();
+  const has = { Stocks: (inv.stockTrades || []).length > 0, Crypto: Object.values(ci.trades).some(t => t.length), Metal: !!(mi.base.silver || mi.base.gold || mi.trades.length) };
+  const clsList = ['Total', ...['Stocks','Crypto','Metal'].filter(k => has[k])]; if (!clsList.includes(plCls)) plCls = 'Total';
   $('#plCls').innerHTML = clsList.map(c => `<button data-pc="${c}" class="${c===plCls?'on':''}">${c}</button>`).join('');
   $('#plRange').innerHTML = ['3M','6M','1Y','All'].map(r => `<button data-pr="${r}" class="${r===plRange?'on':''}">${r}</button>`).join('');
   $('#plUnit').innerHTML = [['eur','€'],['pct','%']].map(([k,l]) => `<button data-pu="${k}" class="${k===plUnit?'on':''}">${l}</button>`).join('');

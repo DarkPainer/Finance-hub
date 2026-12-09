@@ -82,6 +82,12 @@ async function avWeekly(sym, key){
   if (!s) throw new Error(String(j && (j.Note || j.Information || j['Error Message']) || 'no data').slice(0, 120));
   return Object.entries(s).map(([d, v]) => [weekOf(dayMs(d)), +v['4. close']]).filter(p => isFinite(p[1])).sort((a, b) => a[0] - b[0]);
 }
+async function metalWeekly(sym, key){   // Alpha Vantage gold/silver history, USD per troy ounce
+  const r = await fetch('https://www.alphavantage.co/query?' + new URLSearchParams({ function: 'GOLD_SILVER_HISTORY', symbol: sym, interval: 'weekly', apikey: key }));
+  const j = await r.json(), d = j && j.data;
+  if (!Array.isArray(d) || !d.length) throw new Error(String(j && (j.Note || j.Information || j['Error Message']) || 'no data').slice(0, 120));
+  return d.map(x => [weekOf(dayMs(x.date)), +x.value]).filter(p => isFinite(p[1]) && p[1] > 0).sort((a, b) => a[0] - b[0]);
+}
 async function fxWeekly(from){
   const r = await fetch(`https://api.frankfurter.app/${new Date(from).toISOString().slice(0,10)}..?from=EUR&to=USD,GBP`);
   const j = await r.json(); if (!j || !j.rates) throw new Error('no FX');
@@ -90,8 +96,9 @@ async function fxWeekly(from){
 }
 const AV_DAY = () => new Date().toISOString().slice(0, 10);
 // fetch what's missing or old. Past weeks never change, so a series is refreshed only once a week, and only while you still hold it.
-async function ensureHistory({ ins, map, meta, keys, held, onStep }){
+async function ensureHistory({ ins, map, meta, keys, held, onStep, metals }){
   const jobs = [];
+  for (const m of metals || []) { const k = `fh-ph:metal:${m}`, c = lsGet(k); if (!c || Date.now() - c.at > 6.5 * DAY || (c.err && Date.now() - c.at > 6 * 36e5)) jobs.push({ k, src: 'metal', ticker: m }); }
   for (const i of Object.values(ins)) {
     const sym = map[i.isin], m = sym && (meta || []).find(s => s.sym === sym); if (!m) continue;
     const src = m.src === 'av' ? 'av' : 'td', ticker = src === 'av' ? m.av : m.sym, k = `fh-ph:${src}:${ticker}`, c = lsGet(k);
@@ -107,7 +114,7 @@ async function ensureHistory({ ins, map, meta, keys, held, onStep }){
       let pts;
       if (j.src === 'fx') pts = await fxWeekly(Date.now() - 3 * 365 * DAY);
       else if (j.src === 'td') { if (!keys.twelveData) continue; pts = await tdWeekly(j.ticker, keys.twelveData); await new Promise(r => setTimeout(r, 8000)); }
-      else { if (!keys.alphaVantage || avUsed.n >= 12) continue; avUsed.n++; lsSet('fh-ph:avday', avUsed); pts = await avWeekly(j.ticker, keys.alphaVantage); await new Promise(r => setTimeout(r, 1300)); }
+      else { if (!keys.alphaVantage || avUsed.n >= 12) continue; avUsed.n++; lsSet('fh-ph:avday', avUsed); pts = await (j.src === 'metal' ? metalWeekly : avWeekly)(j.ticker, keys.alphaVantage); await new Promise(r => setTimeout(r, 1300)); }
       lsSet(j.k, { at: Date.now(), pts });
     } catch (e) { const c = lsGet(j.k); lsSet(j.k, { ...(c || { pts: [] }), at: Date.now(), err: String(e.message || e) }); }
   }
@@ -165,8 +172,30 @@ function compute(o){
   const cPrice = (id, w) => { if (w >= thisWeek && o.live.crypto[id]) return o.live.crypto[id]; const c = o.cryptoCandles[id]; if (!c || !c.length) return null; const p = lastAtOrBefore(c, w + WEEK - 1); return p ? p[4] : null; };
   const cQty = (id, end) => { let q = (o.cryptoBase || {})[id] || 0; for (const t of o.cryptoTrades[id] || []) { const d = dayMs(t.date), s = t.side === 'sell' ? -1 : 1;
       if (d > o.baseDay && d <= end) q += s * t.qty; else if (d > end && d <= o.baseDay) q -= s * t.qty; } return Math.max(0, q); };
+  // metal: grams worked back from the baseline. Logged trades after it come from the ledger; before it, only the
+  // euros put in per month are known, so those are turned into grams at that month's price.
+  const M = o.metal, OZ = 31.1034768;
+  let mStart = null; const mTr = { silver: [], gold: [] };
+  const mHist = M ? { silver: (lsGet('fh-ph:metal:SILVER') || {}).pts, gold: (lsGet('fh-ph:metal:GOLD') || {}).pts } : {};
+  const mPrice = (k, w) => {   // EUR per gram at the end of week w
+    if (w >= thisWeek && M.live[k]) return M.live[k];
+    const h = mHist[k]; if (!h || !h.length) return M.live[k] || null; const p = lastAtOrBefore(h, w) || h[0];
+    return p[1] * (fxAt('USD', w, M.usdEur) || M.usdEur || 0.9) / OZ;
+  };
+  if (M && (M.base.silver || M.base.gold || M.trades.length)) {
+    for (const t of M.trades) mTr[t.metal] && mTr[t.metal].push(t);
+    const inf = []; for (const x of M.monthly || []) { const w = weekOf(dayMs(x.date)), p = mPrice('silver', w); if (p && x.eur) inf.push({ date: x.date, qty: x.eur / p, eur: x.eur, before: true }); }
+    // coins and bars cost more than spot, so euros ÷ spot overstates the grams; never infer more than you held at the baseline
+    const tot = inf.reduce((a, t) => a + t.qty, 0), cap = M.base.silver || 0;
+    if (tot > cap && tot > 0) for (const t of inf) t.qty *= cap / tot;
+    mTr.silver.push(...inf);
+    for (const k of ['silver', 'gold']) for (const t of mTr[k]) { const w = weekOf(dayMs(t.date)); if (mStart == null || w < mStart) mStart = w; }
+    if (mStart == null && (M.base.silver || M.base.gold)) mStart = sStart ?? cStart;
+  }
+  const mQty = (k, end) => { let q = M.base[k] || 0; for (const t of mTr[k]) { const d = dayMs(t.date), s = t.qty < 0 ? -1 : 1, a = Math.abs(t.qty);
+      if (d > o.baseDay && d <= end && !t.before) q += s * a; else if (d > end && d <= o.baseDay) q -= s * a; } return Math.max(0, q); };
   // walk the weeks
-  const start = Math.min(...[sStart, cStart].filter(x => x != null)); if (!isFinite(start)) return { weeks: [], notes };
+  const start = Math.min(...[sStart, cStart, mStart].filter(x => x != null)); if (!isFinite(start)) return { weeks: [], notes };
   const weeks = [];
   for (let w = start - WEEK; w <= thisWeek; w += WEEK) {
     const end = w + WEEK - 1, row = { w, v: {}, f: {} };
@@ -180,13 +209,18 @@ function compute(o){
       for (const id of cIds) { const q = cQty(id, end); if (q > 1e-12) { const p = cPrice(id, w); if (p == null) miss = true; else v += q * p; }
         for (const t of o.cryptoTrades[id] || []) { const d = dayMs(t.date); if (d >= w && d <= end) f += (t.side === 'sell' ? -1 : 1) * t.eur; } }
       row.v.Crypto = miss ? null : v; row.f.Crypto = f; }
+    // metal
+    if (mStart != null && w >= mStart - WEEK) { let v = 0, f = 0, miss = false;
+      for (const k of ['silver', 'gold']) { const q = mQty(k, end); if (q > 1e-9) { const p = mPrice(k, w); if (p == null) miss = true; else v += q * p; }
+        for (const t of mTr[k]) { const d = dayMs(t.date); if (d >= w && d <= end) f += t.eur; } }
+      row.v.Metal = miss ? null : v; row.f.Metal = f; }
     weeks.push(row);
   }
   // P&L per week; the first week of each class only sets the starting value
-  const prev = {}, cum = { Stocks: 0, Crypto: 0 }, cap = { Stocks: 0, Crypto: 0 };
+  const prev = {}, cum = { Stocks: 0, Crypto: 0, Metal: 0 }, cap = { Stocks: 0, Crypto: 0, Metal: 0 };
   for (const r of weeks) {
     r.p = {}; r.c = {}; r.cap = {};
-    for (const k of ['Stocks', 'Crypto']) {
+    for (const k of ['Stocks', 'Crypto', 'Metal']) {
       if (r.v[k] === undefined) continue;
       if (r.v[k] === null) { r.v[k] = prev[k] != null ? prev[k] + r.f[k] : null; }   // missing price: assume flat
       if (prev[k] === undefined) { cap[k] += r.v[k] || 0; r.p[k] = 0; }
