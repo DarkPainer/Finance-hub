@@ -108,7 +108,7 @@ const due = v => !v || !v.lastFull || v.partial || v.method !== METHOD || (Date.
 // value of one record: your own price wins, then Discogs
 const priceOf = (v, k) => { const o = v.overrides && v.overrides[k]; if (typeof o === 'number') return { p:o, src:'own' }; const x = v.prices && v.prices[k]; return x ? { p:x.p, src:x.src, graded:!!x.graded } : null; };
 
-// median: Discogs' collection value (median), in the same currency. Ungraded records are scaled so the total matches it.
+// median: Discogs' collection value (median), in the same currency. All records (except your own prices) are scaled so the total matches it.
 function summary(v, median){
   if (!v || !v.releases) return null;
   const mk = monthKey(), snapTaken = v.snapAt && v.snapAt[mk];
@@ -117,11 +117,12 @@ function summary(v, median){
   if (snap && !snapTaken && Object.entries(v.prices || {}).every(([k, x]) => snap[k] == null || Math.abs(snap[k] - x.p) < 0.005)) snap = null;
   // scale for ungraded records: (Discogs median − graded and own prices) ÷ ungraded suggestions
   let fixedSum = 0, looseSum = 0;
-  for (const r of Object.values(v.releases)) { const pr = priceOf(v, r.key); if (!pr) continue; if (pr.src === 'own' || pr.graded) fixedSum += pr.p; else looseSum += pr.p; }
-  const scale = median > 0 && looseSum > 0 && v.method === METHOD ? Math.min(1.6, Math.max(0.4, (median - fixedSum) / looseSum)) : 1;
+  for (const r of Object.values(v.releases)) { const pr = priceOf(v, r.key); if (!pr) continue; if (pr.src === 'own') fixedSum += pr.p; else looseSum += pr.p; }
+  // Discogs' suggestions run high (they lean on the best sales), so every record is scaled; grades still set the order
+  const scale = median > 0 && looseSum > 0 && v.method === METHOD ? Math.min(1.6, Math.max(0.3, (median - fixedSum) / looseSum)) : 1;
   const rows = Object.values(v.releases).map(r => {
     const pr = priceOf(v, r.key), base = snap && snap[r.key];
-    const f = pr && pr.src !== 'own' && !pr.graded ? scale : 1;
+    const f = pr && pr.src !== 'own' ? scale : 1;
     const chg = pr && base != null && pr.src !== 'own' ? (pr.p - base) * f : null;
     return { ...r, price: pr ? pr.p * f : null, raw: pr ? pr.p : null, graded: !!(pr && pr.graded), src: pr ? pr.src : null, chg, chgPct: chg != null && base ? (pr.p - base) / base * 100 : null, genre: (r.genres[0] || 'Unknown'), decade: decadeOf(r.year) };
   });
