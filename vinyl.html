@@ -100,7 +100,7 @@ button,select,input{font:inherit;color:inherit}
       <div class="tools"><input id="q" type="search" placeholder="Search artist or title…"><select id="sort">
         <option value="value">Most valuable</option><option value="pct">Best this month</option><option value="worst">Worst this month</option><option value="year">Oldest first</option><option value="artist">Artist A–Z</option></select></div>
       <div id="recs"></div>
-      <p class="note">Each record is priced at the lower of Discogs’ suggested price for the condition you recorded (VG when none) and the cheapest copy for sale right now (“lowest”). Tap a record to set your own price, e.g. when the Discogs entry isn’t your exact pressing.</p>
+      <p class="note">Graded records: Discogs’ suggested price for that condition (based on its sales). Ungraded: the VG price, scaled so the collection matches Discogs’ median value. “lowest”: no suggestion, cheapest copy for sale. Tap a record to set your own price, e.g. when the Discogs entry isn’t your exact pressing.</p>
     </div></section>
   </main>
 </div>
@@ -142,7 +142,10 @@ let S = null;
 function paint(){
   if (setup()) return;
   const v = HS.row && HS.row.vinyl;
-  S = VC.summary(v);
+  // Discogs' median collection value, in the records' currency: ungraded records are scaled to add up to it
+  const dv0 = HS.row.prices && HS.row.prices.vinyl, rt = HS.row.prices && HS.row.prices.rates || {};
+  const medCur = dv0 && dv0.median != null && dv0.src !== 'records' ? dv0.median / (((v && v.currency) && (v.currency === 'EUR' ? 1 : rt[v.currency])) || 1) : null;
+  S = VC.summary(v, medCur);
   if (!S || !S.count) { $('#setup').classList.remove('hidden'); $('#main').classList.add('hidden'); $('#setupBody').innerHTML = `<div class="empty">${P.Hub && P.Hub.vRunning ? 'Reading your Discogs collection… the first full check takes a few minutes (Discogs allows about one request per second). You can leave this screen; it keeps going.' : 'No vinyl data yet. Tap <b>Refresh</b> to read your Discogs collection.'}</div>`; return; }
   $('#setup').classList.add('hidden'); $('#main').classList.remove('hidden');
   cur = S.currency;
@@ -162,7 +165,7 @@ function paint(){
     <div class="card tile"><div class="k">Best this month</div><div class="v num ${movers[0] && movers[0].chgPct>0?'pos':''}">${movers[0] ? pct(movers[0].chgPct) : '—'}</div><div class="s">${movers[0] ? esc(movers[0].artist + ' – ' + movers[0].title) : 'after the next weekly check'}</div></div>
     <div class="card tile" style="grid-column:1/-1"><div class="k">${allLowest ? 'Cheapest copies for sale, added up' : 'Record prices added up'}</div><div class="v num">${money(S.total)}</div><div class="s" style="white-space:normal">${allLowest
       ? 'Discogs gave no suggested prices, so each record uses the cheapest copy currently for sale (any condition). That’s why it’s far below the collection value. Used only to compare records, genres and decades.'
-      : `${S.src.suggested} records at Discogs’ suggested price for their condition (VG when not recorded)${S.src.lowest ? `, ${S.src.lowest} at the cheapest copy for sale, which was lower` : ''}.`}</div></div>
+      : `Graded records use Discogs’ suggested price for their condition, which Discogs bases on that release’s sales. ${S.rows.filter(r => r.price != null && !r.graded && r.src !== 'own').length} ungraded records start from the VG price and are scaled ${S.scale !== 1 ? `(×${S.scale.toFixed(2)}) ` : ''}so the collection adds up to Discogs’ median value.${S.src.lowest ? ` ${S.src.lowest} without a suggestion use the cheapest copy for sale.` : ''}`}</div></div>
     ${S.suggestErr && !S.src.suggested ? `<div class="card tile" style="grid-column:1/-1"><div class="k neg">Why no suggested prices</div><div class="s" style="white-space:normal">${esc(S.suggestErr)}</div></div>` : ''}
     ${S.error ? `<div class="card tile" style="grid-column:1/-1"><div class="k neg">Discogs said</div><div class="s" style="white-space:normal">${esc(S.error)}</div></div>` : ''}`;
   paintGroups(); paintRecs();

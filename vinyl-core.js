@@ -1,15 +1,14 @@
 /* Finance Hub — vinyl collection valuation from Discogs.
    - Collection: /users/{user}/collection/folders/0/releases (title, artist, year, genres, your condition notes)
-   - Price per record: the lower of Discogs' suggested price for your recorded media condition (VG if none —
-     most second-hand copies aren't better) and the cheapest copy for sale right now (/marketplace/stats), because
-     the suggestion leans on the best-selling copies and a buyer can always pick the cheapest listing.
-   - Discogs allows ~60 requests a minute, so a full run goes one request every ~1.1 s and saves progress
-     as it goes. Runs weekly in the background; the first full run of a month is kept as that month's snapshot.
-   Stored in hub.vinyl: { releases, prices, history:{ 'YYYY-MM': {rid: price} }, overrides, lastFull, cursor, ... } */
+   - Price per record (rule 3, Dec 2026): Discogs' suggested price for the condition you recorded — Discogs bases
+     it on that release's sales in that condition. Records you haven't graded get the VG suggestion, then all of
+     them are scaled together so the collection adds up to Discogs' own median value (the sum of each release's
+     median sale). Only when there's no suggestion at all: the cheapest copy for sale.
+*/
 (function(){
 const API = 'https://api.discogs.com';
 const DEFAULT_COND = 'Very Good (VG)';
-const METHOD = 2;   // bump when the pricing rule changes, so the next run re-prices everything
+const METHOD = 3;   // bump when the pricing rule changes, so the next run re-prices everything
 const CONDS = ['Mint (M)','Near Mint (NM or M-)','Very Good Plus (VG+)','Very Good (VG)','Good Plus (G+)','Good (G)','Fair (F)','Poor (P)'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const monthKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
@@ -82,13 +81,15 @@ async function refresh(user, token, prev, say, checkpoint, force){
       if (c && typeof c.value === 'number' && c.value > 0) { price = c.value; src = 'suggested'; v.currency = c.currency || v.currency; v.suggestErr = null; v.noSuggest = false; }
       // after 5 refusals in a row, stop asking for suggestions this run (saves half the requests)
       if (!c) { v.sugMiss = (v.sugMiss || 0) + 1; if (v.sugMiss >= 5 && !v.stats.suggested) v.noSuggest = true; } else v.sugMiss = 0;
-      // cheapest copy for sale now: caps the suggestion (and stands in when there's none)
-      await sleep(1100);
-      const st = await dget(`/marketplace/stats/${r.rid}`, token);
-      const lp = st && st.lowest_price;
-      if (lp && typeof lp.value === 'number' && lp.value > 0 && (price == null || lp.value < price)) { price = lp.value; src = 'lowest'; v.currency = lp.currency || v.currency; }
+      // no suggestion: the cheapest copy for sale stands in
+      if (price == null) {
+        await sleep(1100);
+        const st = await dget(`/marketplace/stats/${r.rid}`, token);
+        const lp = st && st.lowest_price;
+        if (lp && typeof lp.value === 'number' && lp.value > 0) { price = lp.value; src = 'lowest'; v.currency = lp.currency || v.currency; }
+      }
     } catch(e) { v.stats.errors++; if (v.log.length < 8) v.log.push(`${r.artist} – ${r.title}: ${e.message}`); if (/seller settings|authenticat|unauthor|token/i.test(e.message)) { v.error = e.message; break; } }
-    if (price != null) { v.prices[r.key] = { p: Math.round(price*100)/100, src, cond, at: Date.now() }; v.stats[src]++; }
+    if (price != null) { v.prices[r.key] = { p: Math.round(price*100)/100, src, cond, graded: !!r.cond, at: Date.now() }; v.stats[src]++; }
     else if (!v.prices[r.key]) v.stats.none++;
     v.cursor = i + 1;
     if (checkpoint && (i % 15 === 14)) { try { await checkpoint({ ...v }); } catch(e){} }
@@ -105,18 +106,24 @@ async function refresh(user, token, prev, say, checkpoint, force){
 const due = v => !v || !v.lastFull || v.partial || v.method !== METHOD || (Date.now() - v.lastFull > WEEK);
 
 // value of one record: your own price wins, then Discogs
-const priceOf = (v, k) => { const o = v.overrides && v.overrides[k]; if (typeof o === 'number') return { p:o, src:'own' }; const x = v.prices && v.prices[k]; return x ? { p:x.p, src:x.src } : null; };
+const priceOf = (v, k) => { const o = v.overrides && v.overrides[k]; if (typeof o === 'number') return { p:o, src:'own' }; const x = v.prices && v.prices[k]; return x ? { p:x.p, src:x.src, graded:!!x.graded } : null; };
 
-function summary(v){
+// median: Discogs' collection value (median), in the same currency. Ungraded records are scaled so the total matches it.
+function summary(v, median){
   if (!v || !v.releases) return null;
   const mk = monthKey(), snapTaken = v.snapAt && v.snapAt[mk];
   let snap = (v.history || {})[mk] && !(snapTaken && v.lastFull && v.lastFull <= snapTaken) ? v.history[mk] : null;   // same check as the snapshot → nothing to compare yet
   // older runs didn't record when the snapshot was taken: if nothing differs from it, there's nothing to compare yet
   if (snap && !snapTaken && Object.entries(v.prices || {}).every(([k, x]) => snap[k] == null || Math.abs(snap[k] - x.p) < 0.005)) snap = null;
+  // scale for ungraded records: (Discogs median − graded and own prices) ÷ ungraded suggestions
+  let fixedSum = 0, looseSum = 0;
+  for (const r of Object.values(v.releases)) { const pr = priceOf(v, r.key); if (!pr) continue; if (pr.src === 'own' || pr.graded) fixedSum += pr.p; else looseSum += pr.p; }
+  const scale = median > 0 && looseSum > 0 && v.method === METHOD ? Math.min(1.6, Math.max(0.4, (median - fixedSum) / looseSum)) : 1;
   const rows = Object.values(v.releases).map(r => {
     const pr = priceOf(v, r.key), base = snap && snap[r.key];
-    const chg = pr && base != null && pr.src !== 'own' ? pr.p - base : null;
-    return { ...r, price: pr ? pr.p : null, src: pr ? pr.src : null, chg, chgPct: chg != null && base ? chg / base * 100 : null, genre: (r.genres[0] || 'Unknown'), decade: decadeOf(r.year) };
+    const f = pr && pr.src !== 'own' && !pr.graded ? scale : 1;
+    const chg = pr && base != null && pr.src !== 'own' ? (pr.p - base) * f : null;
+    return { ...r, price: pr ? pr.p * f : null, raw: pr ? pr.p : null, graded: !!(pr && pr.graded), src: pr ? pr.src : null, chg, chgPct: chg != null && base ? (pr.p - base) / base * 100 : null, genre: (r.genres[0] || 'Unknown'), decade: decadeOf(r.year) };
   });
   const priced = rows.filter(r => r.price != null);
   const total = priced.reduce((s,r) => s + r.price, 0);
@@ -132,7 +139,7 @@ function summary(v){
     for (const r of rows) { const k = r[field]; (g[k] ||= { key:k, n:0, now:0, base:0, chg:0, series:{} }); g[k].n++; if (r.price != null) g[k].now += r.price; if (r.chg != null) { g[k].chg += r.chg; g[k].base += r.price - r.chg; } }
     for (const m of months) { const h = v.history[m]; for (const r of rows) { const p = h[r.key]; if (p != null) { const G = g[r[field]]; G.series[m] = (G.series[m] || 0) + p; } } }
     // price index per group: month to month, only records priced in both months, so buying more records isn't growth
-    const pts = [...cmpMonths.map(m => [m, v.history[m]]), ['now', Object.fromEntries(rows.filter(r => r.price != null && r.src !== 'own').map(r => [r.key, r.price]))]];
+    const pts = [...cmpMonths.map(m => [m, v.history[m]]), ['now', Object.fromEntries(rows.filter(r => r.raw != null && r.src !== 'own').map(r => [r.key, r.raw]))]];
     for (const G of Object.values(g)) {
       G.idx = {}; let level = 0, prev = null;
       for (const [m, h] of pts) {
@@ -146,7 +153,7 @@ function summary(v){
   }
   const src = { suggested: priced.filter(r => r.src==='suggested').length, lowest: priced.filter(r => r.src==='lowest').length };
   return { src, suggestErr: v.suggestErr || null, rows, total, count: rows.length, pricedCount: priced.length, chg: withChg.length ? chg : null, chgPct: base ? chg / base * 100 : null, snapMonth: snap ? mk : null,
-    genres: groups('genre'), decades: groups('decade'), months, cmpMonths, currency: v.currency || 'EUR', lastFull: v.lastFull, partial: v.partial, cursor: v.cursor, stats: v.stats, error: v.error, log: v.log || [] };
+    genres: groups('genre'), decades: groups('decade'), months, cmpMonths, scale, currency: v.currency || 'EUR', lastFull: v.lastFull, partial: v.partial, cursor: v.cursor, stats: v.stats, error: v.error, log: v.log || [] };
 }
 
 // The collection's value comes from Discogs' own collection value (median of actual sales per record).
