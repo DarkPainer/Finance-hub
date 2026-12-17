@@ -122,6 +122,10 @@ details summary::before{content:"▸ ";color:var(--muted)} details[open] summary
 .lnk{display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
 .lnk small{display:block;color:var(--text-2);font-size:11px} .lnk select{width:100%;padding:6px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text)}
 .trh{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--text-2);margin-top:8px}
+.ord{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px;font-size:13px}
+.ord .t{display:flex;justify-content:space-between;gap:8px;font-weight:600;font-size:14px} .ord .d{color:var(--text-2);margin-top:2px}
+.ord .m{display:flex;align-items:center;gap:8px;margin-top:8px} .ord .m input{width:110px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);text-transform:uppercase}
+.ord .new{color:var(--accent);font-weight:600} .ord .dup{color:var(--muted)}
 .cxsheet{position:absolute;inset:0;background:rgba(0,0,0,.4);display:flex;align-items:flex-end}
 .cxsh{background:var(--surface);width:100%;max-height:85%;overflow:auto;border-radius:18px 18px 0 0;padding:14px 14px calc(16px + env(safe-area-inset-bottom))}
 .cxshtop{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px} .cxshtop button{border:0;background:none;font-size:26px;line-height:1;color:var(--text-2);cursor:pointer}
@@ -173,6 +177,9 @@ details summary::before{content:"▸ ";color:var(--muted)} details[open] summary
 </section>
 
     <section class="sec"><h2>Log a buy or sell</h2><div class="card">
+      <label class="btn" style="display:flex;justify-content:center;margin-bottom:12px">Upload DEGIRO order confirmations (PDF)<input type="file" id="ordFile" accept="application/pdf,.pdf" multiple hidden></label>
+      <div id="ordBox" class="hidden" style="margin-bottom:14px"><div id="ordList"></div><div class="row"><button class="btn primary" id="ordAdd">Add these orders</button><button class="btn" id="ordCancel">Cancel</button></div></div>
+      <div class="msg" id="ordMsg"></div>
       <div class="form">
         <label>Date<input type="date" id="lgDate"></label>
         <label>Class<select id="lgCls"><option>Stocks</option><option>Crypto</option><option value="Silver">Metal</option><option>Vinyl</option></select></label>
@@ -272,6 +279,7 @@ details summary::before{content:"▸ ";color:var(--muted)} details[open] summary
 <script src="vinyl-core.js"></script>
 <script src="crypto-chart.js"></script>
 <script src="pnl-core.js"></script>
+<script src="degiro-pdf.js"></script>
 <script>
 (async () => {
 const $ = s => document.querySelector(s);
@@ -722,6 +730,76 @@ $('#lgTable').addEventListener('click', async e => {
   try { await HS.save({ ledger:L }); } catch(err){ banner('Couldn’t delete: ' + esc(err.message), 'err'); }
   paint();
 });
+
+// ---- DEGIRO order confirmations (PDF): read, match or add the stock, then log to holdings and the P&L
+const DP = window.DegiroPdf; let ords = [];
+async function pdfLines(file){
+  const pdfjs = await import('./pdf/pdf.min.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdf/pdf.worker.min.mjs', location.href).href;
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+  let lines = [];
+  for (let i = 1; i <= doc.numPages; i++) { const c = await (await doc.getPage(i)).getTextContent(); lines = lines.concat(DP.itemsToLines(c.items.map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5] })))); }
+  return lines;
+}
+const ordId = o => `${o.orderId || o.date + o.time}|${o.qty}|${o.price}`;
+function knownSym(o){
+  const inv = HS.row.investing, map = inv.isinMap || {};
+  if (map[o.isin]) return map[o.isin];
+  const t = PL.instruments([{ ...o, id: 'x', eur: -o.total }]); const g = PL.guessLinks(t, inv.stockMeta, { stocks: {} }, 0); return g[o.isin] || null;
+}
+function paintOrds(){
+  const inv = HS.row.investing, have = new Set((inv.stockTrades || []).map(t => t.id));
+  $('#ordBox').classList.toggle('hidden', !ords.length);
+  $('#ordList').innerHTML = ords.map((o, i) => { const dup = have.has(ordId(o)) || (HS.row.ledger || []).some(t => t.orderId && t.orderId === o.orderId); o.dup = dup;
+    return `<div class="ord"><div class="t"><span>${esc(o.name)}</span><span class="${o.total<0?'':'pos'}">€${Math.abs(o.total).toLocaleString('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2})}</span></div>
+      <div class="d">${o.side==='buy'?'Bought':'Sold'} ${Math.abs(o.qty)} × ${esc(o.ccy)} ${o.price.toLocaleString('nl-NL',{maximumFractionDigits:4})} · ${esc(fmtDate(o.date))} · ${esc(o.exchange||'')}</div>
+      ${dup ? '<div class="m dup">Already added</div>' : `<div class="m">Ticker <input data-osym="${i}" value="${esc(o.sym || '')}" placeholder="ticker">${o.isNew ? `<span class="new">${o.meta ? `new stock · ${o.meta.src==='td' ? 'Twelve Data' : 'Alpha Vantage ' + esc(o.meta.av)}` : 'new stock — enter its ticker'}</span>` : ''}</div>`}
+    </div>`; }).join('');
+  const n = ords.filter(o => !o.dup).length; $('#ordAdd').textContent = n ? `Add ${n} order${n>1?'s':''}` : 'Nothing new to add'; $('#ordAdd').disabled = !n;
+}
+$('#ordFile').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+  const msg = (t, ok) => { $('#ordMsg').innerHTML = `<span class="${ok?'pos':'neg'}">${t}</span>`; };
+  msg('Reading…', true); ords = []; const bad = [];
+  for (const f of files) { try { const o = DP.parseLines(await pdfLines(f)); if (!o) bad.push(f.name); else if (!ords.some(x => ordId(x) === ordId(o))) ords.push(o); } catch(err) { bad.push(f.name); } }
+  const keys = HS.row.api_keys || {}, meta = HS.row.investing.stockMeta || [];
+  for (const o of ords) {
+    o.sym = knownSym(o); o.isNew = !o.sym || !meta.some(s => s.sym === o.sym);
+    if (!o.sym) { try { o.meta = await DP.lookupTicker(o, keys); } catch(err) { o.meta = null; } if (o.meta) o.sym = o.meta.sym; }
+  }
+  ords.sort((a, b) => a.date.localeCompare(b.date));
+  $('#ordMsg').innerHTML = bad.length ? `<span class="neg">Couldn’t read ${bad.map(esc).join(', ')} — is it a DEGIRO order confirmation?</span>` : '';
+  paintOrds();
+};
+$('#ordList').addEventListener('input', e => { const i = e.target.dataset.osym; if (i == null) return; const o = ords[+i]; o.sym = e.target.value.trim().toUpperCase();
+  const m = (HS.row.investing.stockMeta || []).some(s => s.sym === o.sym); o.isNew = !m; if (o.meta && o.meta.sym !== o.sym) o.meta = null; });
+$('#ordCancel').onclick = () => { ords = []; paintOrds(); $('#ordMsg').innerHTML = ''; };
+$('#ordAdd').onclick = async () => {
+  const todo = ords.filter(o => !o.dup); if (!todo.length) return;
+  const miss = todo.find(o => !o.sym); if (miss) { $('#ordMsg').innerHTML = `<span class="neg">Enter a ticker for ${esc(miss.name)}.</span>`; return; }
+  const inv = HS.row.investing, bd = baseDayUTC(), meta = [...(inv.stockMeta || [])], map = { ...(inv.isinMap || {}) }, trades = [...(inv.stockTrades || [])], L = [...(HS.row.ledger || [])];
+  let added = 0, newStocks = [];
+  for (const o of todo) {
+    if (!meta.some(s => s.sym === o.sym)) {   // a stock you didn't have yet: add it with a price source
+      const us = /^(NDQ|NSY|ASE|NYS|NAS)$/i.test(o.exchange || '');
+      const m = o.meta && o.meta.sym === o.sym ? { sym: o.sym, name: o.name.replace(/\s+(corporation|corp\.?|inc\.?)$/i, ''), src: o.meta.src, ccy: o.meta.ccy || o.ccy, ...(o.meta.src === 'av' ? { av: o.meta.av } : { mic: o.meta.mic || '' }) }
+        : { sym: o.sym, name: o.name, src: us ? 'td' : 'av', ccy: o.ccy, ...(us ? { mic: '' } : { av: o.sym }) };
+      meta.push(m); newStocks.push(o.sym);
+    }
+    map[o.isin] = o.sym;
+    const id = ordId(o);
+    if (!trades.some(t => t.id === id)) trades.push({ id, date: o.date, time: o.time, name: o.name, isin: o.isin, venue: o.exchange || '', qty: o.qty, price: o.price, ccy: o.ccy, fx: o.eurValue && o.qty * o.price ? +Math.abs(o.eurValue / (o.qty * o.price)).toFixed(6) : 1, eur: -o.total });
+    const d = Date.UTC(+o.date.slice(0,4), +o.date.slice(5,7)-1, +o.date.slice(8,10));
+    if (d > bd && !L.some(t => t.cls === 'Stocks' && t.asset === o.sym && t.date === o.date && Math.abs(t.qty - o.qty) < 1e-9))
+      L.push({ date: o.date, cls: 'Stocks', asset: o.sym, qty: o.qty, eur: +(-o.total).toFixed(2), orderId: o.orderId, added: Date.now() });
+    added++;
+  }
+  trades.sort((a, b) => (a.date + (a.time||'')).localeCompare(b.date + (b.time||'')));
+  try { await HS.save({ investing: { ...inv, stockMeta: meta, isinMap: map, stockTrades: trades }, ledger: L });
+    $('#ordMsg').innerHTML = `<span class="pos">${added} order${added>1?'s':''} added ✓${newStocks.length ? ` · new: ${newStocks.map(esc).join(', ')} (prices load on the next refresh)` : ''}</span>`;
+    ords = []; paintOrds(); paint();
+  } catch(err) { $('#ordMsg').innerHTML = `<span class="neg">Couldn’t save: ${esc(err.message)}</span>`; }
+};
 
 // ---- add stock
 $('#nsSrc').onchange = () => { const av = $('#nsSrc').value==='av'; $('#nsMicL').firstChild.textContent = av ? 'Alpha Vantage symbol' : 'Exchange code'; $('#nsMic').placeholder = av ? 'e.g. JEDI.DEX' : 'XNAS'; };
