@@ -98,6 +98,10 @@ async function refresh(user, token, prev, say, checkpoint, force){
   if (v.cursor >= keys.length) {
     v.partial = false; v.cursor = 0; v.lastFull = Date.now(); v.error = v.error || null;
     const mk = monthKey();
+    // weekly point for the value graph (one per run, kept for two years)
+    const day = new Date(v.lastFull).toISOString().slice(0,10);
+    v.weekly = { ...(v.weekly || {}), [day]: { at: v.lastFull, p: Object.fromEntries(Object.entries(v.prices).map(([k, x]) => [k, x.p])) } };
+    const wk = Object.keys(v.weekly).sort(); for (const d of wk.slice(0, Math.max(0, wk.length - 104))) delete v.weekly[d];
     if (!v.history[mk]) { v.history[mk] = Object.fromEntries(Object.entries(v.prices).map(([k, x]) => [k, x.p])); v.snapAt = v.snapAt || {}; v.snapAt[mk] = v.lastFull; v.histMethod = { ...(v.histMethod || {}), [mk]: METHOD }; }
   }
   return v;
@@ -157,6 +161,48 @@ function summary(v, median){
     genres: groups('genre'), decades: groups('decade'), months, cmpMonths, scale, currency: v.currency || 'EUR', lastFull: v.lastFull, partial: v.partial, cursor: v.cursor, stats: v.stats, error: v.error, log: v.log || [] };
 }
 
+// A record added to the collection this month is 'new' — unless you untag it (e.g. you re-added a record you already had).
+const isNew = (v, r) => { const f = v.newFlag && v.newFlag[r.key]; if (f != null) return !!f; return !!r.added && String(r.added).slice(0,7) === monthKey(); };
+
+// Collection value over time, without new records: each step adds the price change of records you already had,
+// minus records that left the collection. A record that first shows up only counts if you untagged it as new.
+function timeline(v, scale = 1){
+  if (!v || !v.releases) return null;
+  const methodOf = m => (v.histMethod && v.histMethod[m]) || (m >= '2026-12' ? METHOD : 1);
+  let pts = Object.values(v.weekly || {}).map(w => ({ t: w.at, p: w.p }));
+  for (const m of Object.keys(v.history || {})) { if (methodOf(m) !== METHOD) continue;
+    const t = (v.snapAt && v.snapAt[m]) || Date.UTC(+m.slice(0,4), +m.slice(5,7)-1, 1);
+    if (!pts.some(x => Math.abs(x.t - t) < 2 * 864e5)) pts.push({ t, p: v.history[m] }); }
+  pts.sort((a, b) => a.t - b.t);
+  const nowP = Object.fromEntries(Object.entries(v.prices || {}).map(([k, x]) => [k, x.p]));
+  const last = pts[pts.length - 1];
+  const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+  if (v.lastFull && last && sameDay(last.t, v.lastFull)) pts[pts.length - 1] = { t: v.lastFull, p: nowP };
+  else if (v.lastFull && (!last || v.lastFull > last.t)) pts.push({ t: v.lastFull, p: nowP });
+  if (!pts.length) return null;
+  const ov = v.overrides || {}, val = (k, p) => typeof ov[k] === 'number' ? ov[k] : p * scale;
+  const untagged = k => v.newFlag && v.newFlag[k] === false;
+  const out = [], excl = {}; let value = 0, prev = null;   // excl: value a new record had when it arrived (never counted as a rise)
+  for (const pt of pts) {
+    const cur = { ...pt.p };
+    if (prev) for (const k of Object.keys(prev)) if (cur[k] == null && v.releases[k]) cur[k] = prev[k];   // still owned, just not priced this time
+    let step = 0, added = 0, addedN = 0, gone = 0;
+    if (!prev) { for (const [k, p] of Object.entries(cur)) value += val(k, p); }
+    else {
+      for (const [k, p] of Object.entries(cur)) {
+        if (prev[k] != null) step += val(k, p) - val(k, prev[k]);
+        else if (untagged(k)) step += val(k, p);
+        else { added += val(k, p); addedN++; excl[k] = val(k, p); }
+      }
+      for (const [k, p] of Object.entries(prev)) if (cur[k] == null) { step -= val(k, p) - (excl[k] || 0); gone++; }
+      value += step;
+    }
+    out.push({ t: pt.t, value, step: prev ? step : null, added, addedN, gone });
+    prev = cur;
+  }
+  return out;
+}
+
 // The collection's value comes from Discogs' own collection value (median of actual sales per record).
 // The per-record prices (suggested price for one condition) are for comparing records, genres and decades;
 // their sum is only used when the Discogs collection value isn't available.
@@ -169,5 +215,5 @@ function applyTo(prices, v){
   return { ...prices, vinyl: { ...(prices.vinyl || {}), median: s.total * fx, src: 'records', records: s.pricedCount } };
 }
 
-window.VinylCore = { refresh, due, summary, applyTo, priceOf, monthKey, DEFAULT_COND };
+window.VinylCore = { refresh, due, summary, applyTo, priceOf, monthKey, isNew, timeline, DEFAULT_COND };
 })();
