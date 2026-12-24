@@ -1,0 +1,26 @@
+{
+  "updated": "2026-12-24",
+  "items": [
+    {
+      "id": 2326342,
+      "artist": "Chris Rainbow",
+      "title": "White Trails",
+      "pressing": "UK 1979",
+      "song": "Be Like a Woman",
+      "verdict": "jumped",
+      "want": 771,
+      "have": 227,
+      "medianUsd": 28.8,
+      "highUsd": 256.41,
+      "lastSold": "2026-12-20",
+      "checked": "2026-12-24",
+      "reissue": "None found",
+      "maxEur": 40,
+      "note": "Viral on TikTok since early 2026. Only worth it if you find one cheap offline.",
+      "history": [
+        { "date": "2026-07-19", "want": 562, "have": 206, "medianUsd": 20 },
+        { "date": "2026-12-24", "want": 771, "have": 227, "medianUsd": 28.8 }
+      ]
+    }
+  ]
+}
