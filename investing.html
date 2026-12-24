@@ -530,7 +530,8 @@ function plPaint(loading){
   $('#plCls').innerHTML = clsList.map(c => `<button data-pc="${c}" class="${c===plCls?'on':''}">${c}</button>`).join('');
   $('#plRange').innerHTML = ['3M','6M','1Y','All'].map(r => `<button data-pr="${r}" class="${r===plRange?'on':''}">${r}</button>`).join('');
   $('#plUnit').innerHTML = [['eur','€'],['pct','%']].map(([k,l]) => `<button data-pu="${k}" class="${k===plUnit?'on':''}">${l}</button>`).join('');
-  if (!loading) $('#plNote').textContent = !has.Stocks ? 'Tap Import to add your DEGIRO trades.' : plRes.notes.length ? `No price feed for ${plRes.notes.join(', ')}: valued between the prices you traded at.` : '';
+  if (!loading) $('#plNote').textContent = plCls === 'Metal' ? (plRes.metalMissing ? 'No gold/silver price history yet — it loads when you open this screen with a connection. Until then the value stays flat.' : `Spot prices${plRes.metalSrc.length ? ' from ' + plRes.metalSrc.join(' and ') : ''}. Buys count at spot value, so the premium on coins and bars isn’t shown as a loss.`)
+    : !has.Stocks ? 'Tap Import to add your DEGIRO trades.' : plRes.notes.length ? `No price feed for ${plRes.notes.join(', ')}: valued between the prices you traded at.` : '';
   const k = plCls, all = plRes.weeks.filter(r => r.p[k] !== undefined && r.v[k] != null);
   const cut = { '3M': 13, '6M': 26, '1Y': 52, 'All': 1e9 }[plRange];
   let W = all.slice(-cut);

@@ -88,6 +88,24 @@ async function metalWeekly(sym, key){   // Alpha Vantage gold/silver history, US
   if (!Array.isArray(d) || !d.length) throw new Error(String(j && (j.Note || j.Information || j['Error Message']) || 'no data').slice(0, 120));
   return d.map(x => [weekOf(dayMs(x.date)), +x.value]).filter(p => isFinite(p[1]) && p[1] > 0).sort((a, b) => a[0] - b[0]);
 }
+// gold/silver weekly closes in USD per troy ounce: Twelve Data, then Alpha Vantage, then tokens that track one ounce
+// (PAX Gold on Binance, Kinesis Silver on CoinGecko) — the first that answers wins
+async function metalHistory(sym, keys, avOk){
+  const errs = [];
+  if (keys.twelveData) { try { const pts = await tdWeekly(sym === 'GOLD' ? 'XAU/USD' : 'XAG/USD', keys.twelveData); if (pts.length > 4) return { pts, src: 'Twelve Data' }; } catch(e) { errs.push('Twelve Data: ' + e.message); } }
+  if (keys.alphaVantage && avOk()) { try { const pts = await metalWeekly(sym, keys.alphaVantage); if (pts.length > 4) return { pts, src: 'Alpha Vantage' }; } catch(e) { errs.push('Alpha Vantage: ' + e.message); } }
+  try {
+    if (sym === 'GOLD') {
+      const r = await fetch('https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT&interval=1w&limit=200'); const k = await r.json();
+      if (Array.isArray(k) && k.length) return { pts: k.map(x => [weekOf(x[0]), +x[4]]).filter(p => p[1] > 0), src: 'PAX Gold (Binance)' };
+    } else {
+      const r = await fetch('https://api.coingecko.com/api/v3/coins/kinesis-silver/market_chart?vs_currency=usd&days=365&interval=daily'); const j = await r.json();
+      const by = {}; for (const [t, v] of (j && j.prices) || []) if (v > 0) by[weekOf(t)] = v;   // last day of each week wins
+      const pts = Object.entries(by).map(([w, v]) => [+w, v]).sort((a, b) => a[0] - b[0]); if (pts.length > 4) return { pts, src: 'Kinesis Silver (CoinGecko)' };
+    }
+  } catch(e) { errs.push(e.message); }
+  throw new Error(errs.join(' · ') || 'no metal history');
+}
 async function fxWeekly(from){
   const r = await fetch(`https://api.frankfurter.app/${new Date(from).toISOString().slice(0,10)}..?from=EUR&to=USD,GBP`);
   const j = await r.json(); if (!j || !j.rates) throw new Error('no FX');
@@ -98,7 +116,7 @@ const AV_DAY = () => new Date().toISOString().slice(0, 10);
 // fetch what's missing or old. Past weeks never change, so a series is refreshed only once a week, and only while you still hold it.
 async function ensureHistory({ ins, map, meta, keys, held, onStep, metals }){
   const jobs = [];
-  for (const m of metals || []) { const k = `fh-ph:metal:${m}`, c = lsGet(k); if (!c || Date.now() - c.at > 6.5 * DAY || (c.err && Date.now() - c.at > 6 * 36e5)) jobs.push({ k, src: 'metal', ticker: m }); }
+  for (const m of metals || []) { const k = `fh-ph:metal2:${m}`, c = lsGet(k); if (!c || Date.now() - c.at > 6.5 * DAY || ((c.err || !(c.pts || []).length) && Date.now() - c.at > 36e5)) jobs.push({ k, src: 'metal', ticker: m }); }
   for (const i of Object.values(ins)) {
     const sym = map[i.isin], m = sym && (meta || []).find(s => s.sym === sym); if (!m) continue;
     const src = m.src === 'av' ? 'av' : 'td', ticker = src === 'av' ? m.av : m.sym, k = `fh-ph:${src}:${ticker}`, c = lsGet(k);
@@ -114,7 +132,8 @@ async function ensureHistory({ ins, map, meta, keys, held, onStep, metals }){
       let pts;
       if (j.src === 'fx') pts = await fxWeekly(Date.now() - 3 * 365 * DAY);
       else if (j.src === 'td') { if (!keys.twelveData) continue; pts = await tdWeekly(j.ticker, keys.twelveData); await new Promise(r => setTimeout(r, 8000)); }
-      else { if (!keys.alphaVantage || avUsed.n >= 12) continue; avUsed.n++; lsSet('fh-ph:avday', avUsed); pts = await (j.src === 'metal' ? metalWeekly : avWeekly)(j.ticker, keys.alphaVantage); await new Promise(r => setTimeout(r, 1300)); }
+      else if (j.src === 'metal') { const h = await metalHistory(j.ticker, keys, () => { if (avUsed.n >= 12) return false; avUsed.n++; lsSet('fh-ph:avday', avUsed); return true; }); lsSet(j.k, { at: Date.now(), pts: h.pts, src: h.src }); continue; }
+      else { if (!keys.alphaVantage || avUsed.n >= 12) continue; avUsed.n++; lsSet('fh-ph:avday', avUsed); pts = await avWeekly(j.ticker, keys.alphaVantage); await new Promise(r => setTimeout(r, 1300)); }
       lsSet(j.k, { at: Date.now(), pts });
     } catch (e) { const c = lsGet(j.k); lsSet(j.k, { ...(c || { pts: [] }), at: Date.now(), err: String(e.message || e) }); }
   }
@@ -174,9 +193,9 @@ function compute(o){
       if (d > o.baseDay && d <= end) q += s * t.qty; else if (d > end && d <= o.baseDay) q -= s * t.qty; } return Math.max(0, q); };
   // metal: grams worked back from the baseline. Logged trades after it come from the ledger; before it, only the
   // euros put in per month are known, so those are turned into grams at that month's price.
-  const M = o.metal, OZ = 31.1034768;
+  const M = o.metal, OZ = 31.1034768; let metalMissing = false;
   let mStart = null; const mTr = { silver: [], gold: [] };
-  const mHist = M ? { silver: (lsGet('fh-ph:metal:SILVER') || {}).pts, gold: (lsGet('fh-ph:metal:GOLD') || {}).pts } : {};
+  const mHist = M ? { silver: (lsGet('fh-ph:metal2:SILVER') || {}).pts, gold: (lsGet('fh-ph:metal2:GOLD') || {}).pts } : {};
   const mPrice = (k, w) => {   // EUR per gram at the end of week w
     if (w >= thisWeek && M.live[k]) return M.live[k];
     const h = mHist[k]; if (!h || !h.length) return M.live[k] || null; const p = lastAtOrBefore(h, w) || h[0];
@@ -184,11 +203,17 @@ function compute(o){
   };
   if (M && (M.base.silver || M.base.gold || M.trades.length)) {
     for (const t of M.trades) mTr[t.metal] && mTr[t.metal].push(t);
-    const inf = []; for (const x of M.monthly || []) { const w = weekOf(dayMs(x.date)), p = mPrice('silver', w); if (p && x.eur) inf.push({ date: x.date, qty: x.eur / p, eur: x.eur, before: true }); }
-    // coins and bars cost more than spot, so euros ÷ spot overstates the grams; never infer more than you held at the baseline
-    const tot = inf.reduce((a, t) => a + t.qty, 0), cap = M.base.silver || 0;
-    if (tot > cap && tot > 0) for (const t of inf) t.qty *= cap / tot;
-    mTr.silver.push(...inf);
+    // euros put in before the baseline: split between silver and gold by what each was worth at the baseline
+    const vS = (M.base.silver || 0) * (mPrice('silver', o.baseDay) || 0), vG = (M.base.gold || 0) * (mPrice('gold', o.baseDay) || 0), shS = vS + vG ? vS / (vS + vG) : 1;
+    for (const [k, sh] of [['silver', shS], ['gold', 1 - shS]]) {
+      if (sh <= 0) continue;
+      const inf = []; for (const x of M.monthly || []) { const w = weekOf(dayMs(x.date)), p = mPrice(k, w); if (p && x.eur) inf.push({ date: x.date, qty: x.eur * sh / p, before: true }); }
+      // coins and bars cost more than spot, so euros ÷ spot overstates the grams; never infer more than you held at the baseline
+      const tot = inf.reduce((a, t) => a + t.qty, 0), cap = M.base[k] || 0;
+      if (tot > cap && tot > 0) for (const t of inf) t.qty *= cap / tot;
+      mTr[k].push(...inf);
+    }
+    if ((M.base.silver && !mHist.silver?.length) || (M.base.gold && !mHist.gold?.length)) metalMissing = true;
     for (const k of ['silver', 'gold']) for (const t of mTr[k]) { const w = weekOf(dayMs(t.date)); if (mStart == null || w < mStart) mStart = w; }
     if (mStart == null && (M.base.silver || M.base.gold)) mStart = sStart ?? cStart;
   }
@@ -212,7 +237,8 @@ function compute(o){
     // metal
     if (mStart != null && w >= mStart - WEEK) { let v = 0, f = 0, miss = false;
       for (const k of ['silver', 'gold']) { const q = mQty(k, end); if (q > 1e-9) { const p = mPrice(k, w); if (p == null) miss = true; else v += q * p; }
-        for (const t of mTr[k]) { const d = dayMs(t.date); if (d >= w && d <= end) f += t.eur; } }
+        // money in at spot value: the premium on coins and bars isn't a market loss
+        for (const t of mTr[k]) { const d = dayMs(t.date); if (d >= w && d <= end) { const p = mPrice(k, w); f += p ? t.qty * p : (t.eur || 0); } } }
       row.v.Metal = miss ? null : v; row.f.Metal = f; }
     weeks.push(row);
   }
@@ -230,7 +256,7 @@ function compute(o){
     const ks = Object.keys(r.p);
     r.v.Total = ks.reduce((a, k) => a + (r.v[k] || 0), 0); r.p.Total = ks.reduce((a, k) => a + r.p[k], 0); r.c.Total = ks.reduce((a, k) => a + r.c[k], 0); r.cap.Total = ks.reduce((a, k) => a + r.cap[k], 0);
   }
-  return { weeks: weeks.slice(1), notes, ins };
+  return { weeks: weeks.slice(1), notes, ins, metalMissing, metalSrc: [...new Set(['SILVER', 'GOLD'].map(m => (lsGet('fh-ph:metal2:' + m) || {}).src).filter(Boolean))] };
 }
 
 window.PnL = { parseDegiro, instruments, guessLinks, ensureHistory, compute, weekOf, WEEK };
