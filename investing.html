@@ -180,6 +180,10 @@ details summary::before{content:"▸ ";color:var(--muted)} details[open] summary
       <label class="btn" style="display:flex;justify-content:center;margin-bottom:12px">Upload DEGIRO order confirmations (PDF)<input type="file" id="ordFile" accept="application/pdf,.pdf" multiple hidden></label>
       <div id="ordBox" class="hidden" style="margin-bottom:14px"><div id="ordList"></div><div class="row"><button class="btn primary" id="ordAdd">Add these orders</button><button class="btn" id="ordCancel">Cancel</button></div></div>
       <div class="msg" id="ordMsg"></div>
+      <label class="btn" style="display:flex;justify-content:center;margin-bottom:12px">Add crypto from screenshots (up to 3)<input type="file" id="cxShot" accept="image/*" multiple hidden></label>
+      <div id="shotBox" class="hidden" style="margin-bottom:14px"><div class="form"><label class="full">Check these, then add (date, coin, amount, paid, buy/sell)<textarea id="shotLines" rows="4"></textarea></label></div>
+        <div class="row"><button class="btn primary" id="shotAdd">Add these</button><button class="btn" id="shotCancel">Cancel</button></div></div>
+      <div class="msg" id="shotMsg"></div>
       <div class="form">
         <label>Date<input type="date" id="lgDate"></label>
         <label>Class<select id="lgCls"><option>Stocks</option><option>Crypto</option><option value="Silver">Metal</option><option>Vinyl</option></select></label>
@@ -190,7 +194,8 @@ details summary::before{content:"▸ ";color:var(--muted)} details[open] summary
       </div>
       <div class="row"><button class="btn primary" id="lgAdd">Add entry</button></div>
       <div class="msg" id="lgMsg"></div>
-      <div class="scroll"><table id="lgTable"></table></div>
+      <details id="lgHist" style="margin-top:12px"><summary id="lgHistS" style="cursor:pointer;font-weight:600;padding:6px 0">History</summary>
+      <div class="scroll"><table id="lgTable"></table></div></details>
     </div></section>
 
     <section class="sec"><h2>Per asset class over time</h2><div class="card"><div class="legend" id="lgndA"></div><div class="chartbox"><canvas id="cAssets"></canvas></div></div></section>
@@ -261,7 +266,6 @@ details summary::before{content:"▸ ";color:var(--muted)} details[open] summary
       <label>Currency<select id="cxCur"><option value="USDT">USDT</option><option value="EUR">€</option></select></label>
     </div>
     <div class="row"><button class="btn primary" id="cxAdd">Add</button></div>
-    <label class="btn" style="display:flex;justify-content:center;margin-top:14px">Add from screenshots (up to 3)<input type="file" id="cxShot" accept="image/*" multiple hidden></label>
     <div class="form" style="margin-top:14px"><label class="full">Or paste: date, coin, amount, paid (sells with a minus; add € or USDT after the number, otherwise the currency above is used)<textarea id="cxPaste" rows="3" placeholder="2026-11-21, BTC, 0.0029, 170 USDT&#10;2026-05-09, BTC, -0.0037, -300 USDT"></textarea></label></div>
     <div class="row"><button class="btn" id="cxImport">Add these</button></div>
     <div class="msg" id="cxMsg"></div>
@@ -433,9 +437,12 @@ function paint(){
   const ps = inv.posSnap; $('#posNote').textContent = (ps ? `Green/red under the value: change since ${ps.date} (price movement only, so buys and sells don’t count). ` : '') + 'Tap a position to set a manual price or change where its price comes from.';
 
   // ledger
-  const L = [...(HS.row.ledger||[])].map((t,i)=>({t,i})).sort((a,b)=> IC.parseDate(b.t.date) - IC.parseDate(a.t.date));
+  const isoD = s => /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(+s.slice(0,4), +s.slice(5,7)-1, +s.slice(8,10)) : IC.parseDate(s);
+  const L = [...(HS.row.ledger||[]).map((t,i)=>({t,i})), ...(inv.buys||[]).filter(b => isoD(b.date) > IC.parseDate(inv.baseline.date)).map(b => ({ t:{ date:b.date, cls:'Crypto', asset:cxLabel(b.coin), qty:(b.side==='sell'?-1:1)*b.qty, eur:(b.side==='sell'?-1:1)*b.eur }, bid:b.id }))]
+    .sort((a,b)=> isoD(b.t.date) - isoD(a.t.date));
+  $('#lgHistS').textContent = `History (${L.length})`;
   $('#lgTable').innerHTML = L.length ? `<thead><tr><th>Date</th><th>Class</th><th>Asset</th><th>Qty</th><th>Amount</th><th></th></tr></thead><tbody>` +
-    L.map(({t,i}) => `<tr><td>${esc(t.date)}</td><td><span style="color:${C[t.cls]}">●</span> ${esc(IC.label(t.cls))}</td><td>${esc(t.asset)}</td><td class="num">${t.qty?Number(t.qty).toLocaleString('nl-NL',{maximumFractionDigits:8}):'—'}</td><td class="num">${eur(Number(t.eur)||0)}</td><td><button class="del" data-del="${i}" aria-label="Delete">×</button></td></tr>`).join('') + '</tbody>'
+    L.map(({t,i,bid}) => `<tr><td>${esc(t.date)}</td><td><span style="color:${C[t.cls]}">●</span> ${esc(IC.label(t.cls))}</td><td>${esc(t.asset)}</td><td class="num">${t.qty?Number(t.qty).toLocaleString('nl-NL',{maximumFractionDigits:8}):'—'}</td><td class="num">${eur(Number(t.eur)||0)}</td><td><button class="del" ${bid ? `data-bdel="${esc(bid)}"` : `data-del="${i}"`} aria-label="Delete">×</button></td></tr>`).join('') + '</tbody>'
     : `<tbody><tr><td class="tag" style="white-space:normal">No trades since the ${esc(inv.baseline.date)} baseline yet.</td></tr></tbody>`;
   $('#baseInfo').textContent = `${inv.baseline.date} · ${(inv.holdings||[]).length} monthly snapshots`;
   const k = HS.row.api_keys || {}; if (document.activeElement !== $('#kTD')) $('#kTD').value = k.twelveData || ''; if (document.activeElement !== $('#kAV')) $('#kAV').value = k.alphaVantage || ''; if (document.activeElement !== $('#kDU')) $('#kDU').value = k.discogsUser || ''; if (document.activeElement !== $('#kDT')) $('#kDT').value = k.discogsToken || '';
@@ -627,9 +634,10 @@ function paintTrades(){
   if (!$('#cxDate').value) $('#cxDate').value = new Date().toISOString().slice(0,10);
 }
 $('#cxCoins').addEventListener('click', e => { const b = e.target.closest('[data-cx]'); if (b) { cxCoin = b.dataset.cx; paintTrades(); } });
-async function saveBuys(list, msg, extra){
-  try { await HS.save({ investing: { ...HS.row.investing, ...(extra || {}), buys: list } }); $('#cxMsg').innerHTML = `<span class="pos">${esc(msg)}</span>`; }
-  catch(err) { $('#cxMsg').innerHTML = `<span class="neg">Couldn't save: ${esc(err.message)}</span>`; }
+async function saveBuys(list, msg, extra, el = '#cxMsg'){
+  try { await HS.save({ investing: { ...HS.row.investing, ...(extra || {}), buys: list } }); $(el).innerHTML = `<span class="pos">${esc(msg)}</span>`; }
+  catch(err) { $(el).innerHTML = `<span class="neg">Couldn't save: ${esc(err.message)}</span>`; }
+  if (el !== '#cxMsg') paint();
   paintTrades(); paintPlEntry(); plPaint(true); plLoad();
 }
 const newId = () => 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2,6);
@@ -651,43 +659,49 @@ $('#cxAdd').onclick = async () => {
   saveBuys([...(HS.row.investing.buys || []), { id:newId(), coin, date, qty, added: Date.now(), ...v, ...(sell ? { side:'sell' } : {}) }], `${sell ? 'Sell' : 'Buy'} added${v.usdt ? ` (${v.usdt} USDT = ${eur(v.eur)})` : ''} ✓`);
 };
 $('#cxSide').onchange = () => { $('#cxEurL').textContent = $('#cxSide').value === 'sell' ? 'Received (after fees)' : 'Paid (incl. fees)'; };
-$('#cxImport').onclick = async () => {
+async function importCrypto(text, el){
   const lab = HS.row.investing.cryptoLabel || {}, symToId = {};
   for (const id of new Set([...Object.keys(lab), ...Object.keys(D.CRYPTO || {})])) symToId[(lab[id] || id).toUpperCase()] = id;
   // coins you don't have yet: look them up on CoinGecko by symbol (the biggest coin with that symbol)
   const newLab = {};
-  for (const line of $('#cxPaste').value.split(/\r?\n/)) {
+  for (const line of text.split(/\r?\n/)) {
     const sym = (line.split(/\s*[;\t]\s*|\s*,\s+|\s{2,}/)[1] || '').trim().toUpperCase();
     if (!/^[A-Z0-9]{2,10}$/.test(sym) || symToId[sym] || /^(USDT|USDC|EUR)$/.test(sym)) continue;
     try { const j = await (await fetch('https://api.coingecko.com/api/v3/search?query=' + encodeURIComponent(sym))).json();
       const c = (j.coins || []).filter(x => String(x.symbol).toUpperCase() === sym).sort((a, b) => (a.market_cap_rank || 1e9) - (b.market_cap_rank || 1e9))[0];
       if (c) { symToId[sym] = c.id; newLab[c.id] = sym; } } catch(e) {}
   }
-  const { ok, bad } = CX.parseLines($('#cxPaste').value, symToId);
-  if (!ok.length) { $('#cxMsg').innerHTML = `<span class="neg">Nothing recognised. Use one per line: 2025-03-12, BTC, 0.01, 750 (sells with a minus sign)</span>`; return; }
+  const { ok, bad } = CX.parseLines(text, symToId);
+  if (!ok.length) { $(el).innerHTML = `<span class="neg">Nothing recognised. Use one per line: 2025-03-12, BTC, 0.01, 750 (sells with a minus sign)</span>`; return; }
   const conv = [];
   try { for (const b of ok) { const { amt, cur, ...rest } = b; conv.push({ ...rest, ...(await toEur(amt, cur || $('#cxCur').value, b.date)) }); } }
-  catch(err) { $('#cxMsg').innerHTML = `<span class="neg">${esc(err.message)}</span>`; return; }
+  catch(err) { $(el).innerHTML = `<span class="neg">${esc(err.message)}</span>`; return; }
   const key = b => `${b.coin}|${b.date}|${b.qty}|${b.eur}|${b.side||''}`, have = new Set((HS.row.investing.buys || []).map(key));
   const add = conv.filter(b => !have.has(key(b))).map(b => ({ id:newId(), added: Date.now(), ...b }));
-  $('#cxPaste').value = bad.join('\n');
   if (add.length) cxCoin = add[0].coin;
   const used = Object.fromEntries(Object.entries(newLab).filter(([id]) => add.some(b => b.coin === id)));
-  saveBuys([...(HS.row.investing.buys || []), ...add], `${Object.keys(used).length ? 'New coin' + (Object.keys(used).length > 1 ? 's ' : ' ') + Object.values(used).join(', ') + ' · ' : ''}${add.length} trade${add.length===1?'':'s'} added${conv.length>add.length?` (${conv.length-add.length} already there)`:''}${bad.length?` · ${bad.length} line${bad.length>1?'s':''} not understood, left in the box`:''}`, Object.keys(used).length ? { cryptoLabel: { ...(HS.row.investing.cryptoLabel || {}), ...used } } : null);
-};
+  saveBuys([...(HS.row.investing.buys || []), ...add], `${Object.keys(used).length ? 'New coin' + (Object.keys(used).length > 1 ? 's ' : ' ') + Object.values(used).join(', ') + ' · ' : ''}${add.length} trade${add.length===1?'':'s'} added${conv.length>add.length?` (${conv.length-add.length} already there)`:''}${bad.length?` · ${bad.length} line${bad.length>1?'s':''} not understood, left in the box`:''}`, Object.keys(used).length ? { cryptoLabel: { ...(HS.row.investing.cryptoLabel || {}), ...used } } : null, el);
+  return bad;
+}
+$('#cxImport').onclick = async () => { const bad = await importCrypto($('#cxPaste').value, '#cxMsg'); if (bad) $('#cxPaste').value = bad.join('\n'); };
+$('#shotAdd').onclick = async () => { const bad = await importCrypto($('#shotLines').value, '#shotMsg'); if (!bad) return; $('#shotLines').value = bad.join('\n'); if (!bad.length) $('#shotBox').classList.add('hidden'); };
+$('#shotCancel').onclick = () => { $('#shotLines').value = ''; $('#shotBox').classList.add('hidden'); $('#shotMsg').innerHTML = ''; };
+$('#lgTable').addEventListener('click', e => { const d = e.target.closest('[data-bdel]'); if (!d) return; e.stopPropagation();
+  saveBuys((HS.row.investing.buys || []).filter(b => b.id !== d.dataset.bdel), 'Removed', null, '#lgMsg'); }, true);
+try { if (localStorage.getItem('fh-lghist') === '1') $('#lgHist').open = true; } catch(e){}
+$('#lgHist').addEventListener('toggle', () => { try { localStorage.setItem('fh-lghist', $('#lgHist').open ? '1' : '0'); } catch(e){} });
 // screenshots of an exchange's order history → lines in the paste box to check, then 'Add these'
 $('#cxShot').onchange = async e => {
   const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
-  const msg = (t, ok) => { $('#cxMsg').innerHTML = `<span class="${ok ? 'pos' : 'neg'}">${esc(t)}</span>`; };
+  const msg = (t, ok) => { $('#shotMsg').innerHTML = `<span class="${ok ? 'pos' : 'neg'}">${esc(t)}</span>`; };
   if (files.length > 3) return msg('Pick up to 3 screenshots at a time.');
   try {
     msg('Reading… (the first time this downloads text recognition, about 10 MB)', true);
     const { orders, skipped } = await OrderShot.read(files, (i, n) => msg(`Reading screenshot ${i} of ${n}…`, true));
     if (!orders.length) return msg('No orders found. Use screenshots of Order History showing the pair, date, Avg. Filled Price and Filled/Order Value.');
     const lines = orders.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)).map(o => `${o.date}, ${o.sym}, ${o.qty}, ${+o.value.toFixed(4)} ${o.cur === 'EUR' ? '€' : 'USDT'}, ${o.side}`);
-    const box = $('#cxPaste'); box.value = [box.value.trim(), ...lines].filter(Boolean).join('\n');
-    msg(`Read ${orders.length} order${orders.length > 1 ? 's' : ''}${skipped ? ` (${skipped} skipped: not filled or unreadable)` : ''}. Check the lines below, then tap Add these.`, true);
-    box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const box = $('#shotLines'); box.value = [box.value.trim(), ...lines].filter(Boolean).join('\n'); $('#shotBox').classList.remove('hidden');
+    msg(`Read ${orders.length} order${orders.length > 1 ? 's' : ''}${skipped ? ` (${skipped} skipped: not filled or unreadable)` : ''}. Check the lines, then tap Add these.`, true);
   } catch(err) { msg('Couldn’t read the screenshots: ' + err.message); }
 };
 $('#cxTable').addEventListener('click', e => { const d = e.target.closest('[data-cxdel]'); if (!d) return;
