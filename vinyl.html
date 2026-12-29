@@ -75,8 +75,6 @@ button,select,input{font:inherit;color:inherit}
 .valhead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px}
 .valhead #valNow{font-size:20px;font-weight:700} .valhead small{font-size:12px;color:var(--text-2)} #valChg{text-align:right;font-weight:600;font-size:14px}
 .tag.new{background:var(--accent);color:var(--accent-ink)}
-.app.v-radar #setup,.app.v-radar #main,.app:not(.v-radar) #radarView{display:none!important}
-#viewSeg{margin-bottom:0}
 .rad .t b,.rad .t small{white-space:normal}
 .tag.early{background:var(--good);color:var(--surface)} .tag.jumped{color:var(--bad)}
 .facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;width:100%} .facts b{display:block;color:var(--text);font-size:14px} .rad .more p{margin:0;width:100%;font-size:13px}
@@ -90,12 +88,7 @@ button,select,input{font:inherit;color:inherit}
     <div class="status" id="status"></div>
   </header>
 
-  <section class="sec"><div class="seg" id="viewSeg"><button data-v="col" class="on">Collection</button><button data-v="radar">Radar</button></div></section>
 
-  <section class="sec" id="radarView"><h2>Radar <span id="radWhen" style="text-transform:none;letter-spacing:0;font-weight:500"></span></h2><div class="card">
-    <div id="radList"></div>
-    <p class="note">Older albums with a song that is taking off, checked every Sunday. Early: still cheap. Watch: promising, not certain. Jumped: the price has already gone up. Prices are the Discogs median over all grades, so a clean copy costs more.</p>
-  </div></section>
 
   <section class="sec hidden" id="setup"><div class="card" id="setupBody"></div></section>
 
@@ -159,37 +152,6 @@ function setup(){
   return false;
 }
 
-// Radar: a public list (vinyl-radar.json) that the weekly check updates; no personal data in it
-const VERDICT = { early:['Early','early'], watch:['Watch',''], jumped:['Already jumped','jumped'] };
-let radar = null, radarErr = false;
-$('#viewSeg').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; const on = b.dataset.v === 'radar';
-  $('.app').classList.toggle('v-radar', on); [...$('#viewSeg').children].forEach(x => x.classList.toggle('on', x === b)); if (on) loadRadar(); };
-async function loadRadar(){
-  paintRadar();
-  try { const r = await fetch('vinyl-radar.json', { cache:'no-cache' }); if (!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); radar = { updated: j.updated, items: Array.isArray(j.items) ? j.items : [] }; radarErr = false; }
-  catch(e) { radarErr = true; }
-  paintRadar();
-}
-function dLabel(d){ const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(d || ''); return m ? `${+m[3]} ${MON[+m[2]-1]} ’${m[1].slice(2)}` : '—'; }
-function paintRadar(){
-  if (!radar) { $('#radList').innerHTML = `<div class="empty">${radarErr ? 'Couldn’t load the radar. Check your connection and try again.' : 'Loading…'}</div>`; return; }
-  $('#radWhen').textContent = '· checked ' + dLabel(radar.updated);
-  const rate = HS.row && HS.row.prices && HS.row.prices.rates && +HS.row.prices.rates.USD;   // euros per dollar
-  const usd = v => typeof v !== 'number' ? '—' : rate ? '€' + Math.round(v * rate).toLocaleString('nl-NL') : '$' + Math.round(v).toLocaleString('nl-NL');
-  const num = v => typeof v === 'number' ? v.toLocaleString('nl-NL') : '—', ord = ['early','watch','jumped'];
-  const list = radar.items.filter(x => x && ord.includes(x.verdict) && Number.isInteger(x.id)).sort((a,b) => ord.indexOf(a.verdict) - ord.indexOf(b.verdict) || String(b.checked).localeCompare(String(a.checked)));
-  $('#radList').innerHTML = list.map(x => { const [name, cls] = VERDICT[x.verdict], h = Array.isArray(x.history) ? x.history : [], p = h.length > 1 ? h[h.length-2] : null;
-    const up = p && p.want && typeof x.want === 'number' ? (x.want / p.want - 1) * 100 : null;
-    return `<details class="rec rad"><summary>
-      <span class="t"><b>${esc(x.artist)} – ${esc(x.title)}</b><small>“${esc(x.song)}” · ${esc(x.pressing)}<span class="tag ${cls}">${name}</span></small></span>
-      <span class="r num">${usd(x.medianUsd)}<small class="${up == null ? '' : up >= 0 ? 'pos' : 'neg'}">${up == null ? 'median' : (up >= 0 ? '+' : '−') + Math.abs(Math.round(up)) + '% wanted'}</small></span>
-    </summary><div class="more">
-      ${x.note ? `<p>${esc(x.note)}</p>` : ''}
-      <div class="facts num"><span>Want it<b>${num(x.want)}</b></span><span>Have it<b>${num(x.have)}</b></span><span>Highest sale<b>${usd(x.highUsd)}</b></span><span>Pay at most<b>${typeof x.maxEur === 'number' ? '€' + num(x.maxEur) : '—'}</b></span><span>Last sold<b>${dLabel(x.lastSold)}</b></span><span>Reissue<b>${esc(x.reissue || 'Not checked')}</b></span></div>
-      ${p ? `<span>Want was ${num(p.want)} on ${dLabel(p.date)}.</span>` : ''}
-      <a href="https://www.discogs.com/release/${x.id}" target="_blank" rel="noopener">Open on Discogs ↗</a>
-    </div></details>`; }).join('') || '<div class="empty">Nothing on the radar yet.</div>';
-}
 
 let S = null;
 function paint(){

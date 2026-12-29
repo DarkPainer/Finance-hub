@@ -27,5 +27,4 @@ Push to `main`. GitHub Pages republishes within about a minute, and the phone pi
 - `sw.js`, `manifest.webmanifest`, `icons/`: make it installable and usable offline
 - `supabase.js`: database client (v2.118, stored locally so the app also loads offline)
 - `investing.html`, `invest-core.js`, `hub-store.js`, `chart.umd.js`: the investing screen (moved from the old Investing Dashboard). Holdings, trades and API keys are stored in your Supabase `hub` table, never in this repository.
-- `vinyl-radar.json`: the Vinyl screen's Radar list, updated weekly. Public Discogs figures only, no personal data.
 - `schema.sql`: the database tables. Row-level security means only your account can read or change your data.
