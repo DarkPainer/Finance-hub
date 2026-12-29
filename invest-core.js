@@ -26,6 +26,15 @@ const TDBudget = {
   full(){ const now = Date.now(); try { localStorage.setItem('fh-td-calls', JSON.stringify(Array(7).fill(now))); } catch(e){} }
 };
 window.TDBudget = TDBudget;
+// Alpha Vantage's free plan: 25 calls a day, shared by quotes and the P&L history. Its day ends at midnight New York time.
+const AVDay = {
+  day: () => new Date(Date.now() - 5 * 36e5).toISOString().slice(0, 10),
+  get(){ let u = null; try { u = JSON.parse(localStorage.getItem('fh-ph:avday') || 'null'); } catch(e){} return u && u.d === this.day() ? u : { d: this.day(), n: 0 }; },
+  use(){ const u = this.get(); u.n++; try { localStorage.setItem('fh-ph:avday', JSON.stringify(u)); } catch(e){} },
+  out(){ const u = this.get(); return !!u.out || u.n >= 24; },
+  setOut(){ const u = this.get(); u.out = true; try { localStorage.setItem('fh-ph:avday', JSON.stringify(u)); } catch(e){} }
+};
+window.AVDay = AVDay;
 
 function parseDate(s){
   s = String(s ?? "").trim();
@@ -140,9 +149,11 @@ async function fetchPrices(inv, d, keys, onProgress, prev, onPartial){
   async function avQuote(l, s){
     if(!AV){ fail(l, "no Alpha Vantage key"); return null; }
     let j;
+    AVDay.use();
     try{ ({ j } = await getJSON("https://www.alphavantage.co/query?" + new URLSearchParams({ function:"GLOBAL_QUOTE", symbol:s.av, apikey:AV }))); }
     catch(e){ fail(l, "network failure — " + e.message); return null; }
     const notice = j && (j.Note || j.Information || j["Error Message"]);
+    if(notice && /per day|rate limit|premium/i.test(notice)){ AVDay.setOut(); return null; }
     if(notice){ fail(l, String(notice).slice(0,200)); return null; }
     const px = parseFloat(j && j["Global Quote"] && j["Global Quote"]["05. price"]);
     if(!isFinite(px)){ fail(l, "symbol not found or empty response"); return null; }
@@ -174,9 +185,15 @@ async function fetchPrices(inv, d, keys, onProgress, prev, onPartial){
     // Alpha Vantage's free plan allows 25 calls a day: reuse a quote from the last 3 hours instead of asking again
     const pq = prev && prev.quotes && prev.quotes[s.sym];
     if(pq && pq.at && Date.now() - pq.at < 3 * 36e5){ quotes[s.sym] = pq; ok(`${s.sym} (${s.av})`, `${pq.price} ${pq.ccy} (from ${new Date(pq.at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}, saves Alpha Vantage's daily limit)`); continue; }
+    if(AVDay.out()) continue;   // daily limit used up: these keep their last price (below)
     if(i) await sleep(1300);
     const q = await avQuote(`${s.sym} (${s.av})`, s);
     if(q) quotes[s.sym] = q;
+  }
+  const avLeft = av.filter(s => !quotes[s.sym]);
+  if(avLeft.length && AVDay.out()){
+    ok("European stocks (Alpha Vantage)", `daily limit of 25 used up — ${avLeft.map(s => s.sym).join(', ')} keep their last price until it resets tomorrow morning`);
+    feedWarnings.push(`Alpha Vantage's 25 free calls for today are used up: ${avLeft.map(s => s.sym).join(', ')} show their last price until tomorrow morning.`);
   }
 
   // vinyl isn't fetched here (the Vinyl screen does that); keep the last Discogs value as it is

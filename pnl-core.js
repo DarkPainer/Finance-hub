@@ -86,12 +86,14 @@ async function tdWeekly(sym, key){
 async function avWeekly(sym, key){
   const r = await fetch('https://www.alphavantage.co/query?' + new URLSearchParams({ function: 'TIME_SERIES_WEEKLY', symbol: sym, apikey: key }));
   const j = await r.json(), s = j && j['Weekly Time Series'];
+  if (/per day|rate limit|premium/i.test(String(j && (j.Note || j.Information) || '')) && window.AVDay) window.AVDay.setOut();
   if (!s) throw new Error(String(j && (j.Note || j.Information || j['Error Message']) || 'no data').slice(0, 120));
   return Object.entries(s).map(([d, v]) => [weekOf(dayMs(d)), +v['4. close']]).filter(p => isFinite(p[1])).sort((a, b) => a[0] - b[0]);
 }
 async function metalWeekly(sym, key){   // Alpha Vantage gold/silver history, USD per troy ounce
   const r = await fetch('https://www.alphavantage.co/query?' + new URLSearchParams({ function: 'GOLD_SILVER_HISTORY', symbol: sym, interval: 'weekly', apikey: key }));
   const j = await r.json(), d = j && j.data;
+  if (/per day|rate limit|premium/i.test(String(j && (j.Note || j.Information) || '')) && window.AVDay) window.AVDay.setOut();
   if (!Array.isArray(d) || !d.length) throw new Error(String(j && (j.Note || j.Information || j['Error Message']) || 'no data').slice(0, 120));
   return d.map(x => [weekOf(dayMs(x.date)), +x.value]).filter(p => isFinite(p[1]) && p[1] > 0).sort((a, b) => a[0] - b[0]);
 }
@@ -132,15 +134,16 @@ async function ensureHistory({ ins, map, meta, keys, held, onStep, metals }){
   }
   const fxK = 'fh-ph:fx', fx = lsGet(fxK);
   if (!fx || Date.now() - fx.at > 6.5 * DAY) jobs.unshift({ k: fxK, src: 'fx' });
-  let n = 0, avUsed = lsGet('fh-ph:avday'); if (!avUsed || avUsed.d !== AV_DAY()) avUsed = { d: AV_DAY(), n: 0 };
+  let n = 0; const AVD = window.AVDay;
+  const avOk = () => { if (!AVD || AVD.out() || AVD.get().n >= 16) return false; AVD.use(); return true; };   // leave the rest of the day's 25 for quotes
   for (const j of jobs) {
     onStep && onStep(++n, jobs.length);
     try {
       let pts;
       if (j.src === 'fx') pts = await fxWeekly(Date.now() - 3 * 365 * DAY);
       else if (j.src === 'td') { if (!keys.twelveData) continue; pts = await tdWeekly(j.ticker, keys.twelveData); }
-      else if (j.src === 'metal') { const h = await metalHistory(j.ticker, keys, () => { if (avUsed.n >= 12) return false; avUsed.n++; lsSet('fh-ph:avday', avUsed); return true; }); lsSet(j.k, { at: Date.now(), pts: h.pts, src: h.src }); continue; }
-      else { if (!keys.alphaVantage || avUsed.n >= 12) continue; avUsed.n++; lsSet('fh-ph:avday', avUsed); pts = await avWeekly(j.ticker, keys.alphaVantage); await new Promise(r => setTimeout(r, 1300)); }
+      else if (j.src === 'metal') { const h = await metalHistory(j.ticker, keys, avOk); lsSet(j.k, { at: Date.now(), pts: h.pts, src: h.src }); continue; }
+      else { if (!keys.alphaVantage || !avOk()) continue; pts = await avWeekly(j.ticker, keys.alphaVantage); await new Promise(r => setTimeout(r, 1300)); }
       lsSet(j.k, { at: Date.now(), pts });
     } catch (e) { const c = lsGet(j.k); lsSet(j.k, { ...(c || { pts: [] }), at: Date.now(), err: String(e.message || e) }); }
   }
