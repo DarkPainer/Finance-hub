@@ -9,6 +9,23 @@ const classLabel = c => LABEL[c] || c;
 const GRAMS_PER_TROY_OZ = 31.1034768;
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Twelve Data's free plan allows 8 calls a minute. Every call, from the Hub, the Investing screen or the P&L history,
+// takes a slot here first (kept in localStorage so all screens share it); at 7 in the last minute it waits.
+const TDBudget = {
+  async take(say){
+    for(;;){
+      let a = []; try { a = JSON.parse(localStorage.getItem('fh-td-calls') || '[]'); } catch(e){}
+      const now = Date.now(); a = a.filter(t => now - t < 61000);
+      if(a.length < 7){ a.push(now); try { localStorage.setItem('fh-td-calls', JSON.stringify(a)); } catch(e){} return; }
+      const wait = 61000 - (now - a[0]) + 300;
+      try { say && say(`Waiting ${Math.ceil(wait/1000)}s for Twelve Data's per-minute limit…`); } catch(e){}
+      await sleep(Math.min(wait, 3000));
+    }
+  },
+  // the limit was hit anyway (another device, or calls before this update): treat the minute as full
+  full(){ const now = Date.now(); try { localStorage.setItem('fh-td-calls', JSON.stringify(Array(7).fill(now))); } catch(e){} }
+};
+window.TDBudget = TDBudget;
 
 function parseDate(s){
   s = String(s ?? "").trim();
@@ -108,8 +125,13 @@ async function fetchPrices(inv, d, keys, onProgress, prev, onPartial){
   async function tdQuote(l, params){
     if(!TD){ fail(l, "no Twelve Data key"); return null; }
     let j;
-    try{ ({ j } = await getJSON("https://api.twelvedata.com/quote?" + new URLSearchParams({ ...params, apikey:TD, dp:"4" }))); }
-    catch(e){ fail(l, "network failure — " + e.message); return null; }
+    for(let tries = 0; tries < 2; tries++){
+      await TDBudget.take(say);
+      try{ ({ j } = await getJSON("https://api.twelvedata.com/quote?" + new URLSearchParams({ ...params, apikey:TD, dp:"4" }))); }
+      catch(e){ fail(l, "network failure — " + e.message); return null; }
+      if(j && (j.code === 429 || /credits|limit/i.test(j.message || ""))){ TDBudget.full(); continue; }   // wait for the next minute and try once more
+      break;
+    }
     if(j && (j.status === "error" || (j.code && j.code !== 200))){ fail(l, `API ${j.code||"error"}: ${j.message||""}`); return null; }
     const px = parseFloat(j && (j.close ?? j.previous_close));
     if(!isFinite(px)){ fail(l, "no price in response"); return null; }
@@ -124,7 +146,7 @@ async function fetchPrices(inv, d, keys, onProgress, prev, onPartial){
     if(notice){ fail(l, String(notice).slice(0,200)); return null; }
     const px = parseFloat(j && j["Global Quote"] && j["Global Quote"]["05. price"]);
     if(!isFinite(px)){ fail(l, "symbol not found or empty response"); return null; }
-    ok(l, `${px} ${s.ccy}`); return { price:px, ccy:s.ccy };
+    ok(l, `${px} ${s.ccy}`); return { price:px, ccy:s.ccy, at:Date.now() };
   }
 
   // silver
@@ -142,12 +164,16 @@ async function fetchPrices(inv, d, keys, onProgress, prev, onPartial){
   // stocks
   const quotes = {};
   const td = d.STOCKS.filter(s => s.src === "td"), av = d.STOCKS.filter(s => s.src === "av");
-  const first = await waves(td.map(s => () => tdQuote(`${s.sym} (Twelve Data)`, { symbol:s.sym }).then(q => ({ s, q }))), 7);
+  say(`Fetching ${td.length} stock quote${td.length===1?'':'s'}…`);
+  const first = await Promise.all(td.map(s => tdQuote(`${s.sym} (Twelve Data)`, { symbol:s.sym }).then(q => ({ s, q }))));
   for(const { s, q } of first) if(q) quotes[s.sym] = q;
   if(onPartial){ try { await onPartial({ cryptoEur:{...((prev&&prev.cryptoEur)||{}), ...cryptoEur}, quotes:{...((prev&&prev.quotes)||{}), ...quotes}, rates:{...((prev&&prev.rates)||{}), ...rates}, xagUsd: xagUsd ?? (prev&&prev.xagUsd) ?? null, xauUsd: xauUsd ?? (prev&&prev.xauUsd) ?? null, at:Date.now(), cryptoAt: Object.keys(cryptoEur).length ? Date.now() : (prev && prev.cryptoAt) || null, day:(prev&&prev.day)||null, complete:false, partial:true, log:[...LOG], feedWarnings:[] }); } catch(e){} }
   for(let i = 0; i < av.length; i++){
     const s = av[i];
     say(`European quotes ${i+1} of ${av.length} (Alpha Vantage allows one per second)…`);
+    // Alpha Vantage's free plan allows 25 calls a day: reuse a quote from the last 3 hours instead of asking again
+    const pq = prev && prev.quotes && prev.quotes[s.sym];
+    if(pq && pq.at && Date.now() - pq.at < 3 * 36e5){ quotes[s.sym] = pq; ok(`${s.sym} (${s.av})`, `${pq.price} ${pq.ccy} (from ${new Date(pq.at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}, saves Alpha Vantage's daily limit)`); continue; }
     if(i) await sleep(1300);
     const q = await avQuote(`${s.sym} (${s.av})`, s);
     if(q) quotes[s.sym] = q;

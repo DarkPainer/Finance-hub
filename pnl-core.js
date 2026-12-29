@@ -72,8 +72,15 @@ function guessLinks(ins, stockMeta, baseline, baseDay){
 
 /* ---- weekly price history (cached on this device) ---- */
 async function tdWeekly(sym, key){
-  const r = await fetch('https://api.twelvedata.com/time_series?' + new URLSearchParams({ symbol: sym, interval: '1week', outputsize: '160', apikey: key }));
-  const j = await r.json(); if (!j || j.status === 'error' || !j.values) throw new Error(j && j.message || 'no data');
+  let j;
+  for (let tries = 0; tries < 2; tries++) {
+    if (window.TDBudget) await window.TDBudget.take();
+    const r = await fetch('https://api.twelvedata.com/time_series?' + new URLSearchParams({ symbol: sym, interval: '1week', outputsize: '160', apikey: key }));
+    j = await r.json().catch(() => null);
+    if (j && (j.code === 429 || /credits|limit/i.test(j.message || ''))) { if (window.TDBudget) window.TDBudget.full(); continue; }
+    break;
+  }
+  if (!j || j.status === 'error' || !j.values) throw new Error(j && j.message || 'no data');
   return j.values.map(v => [weekOf(dayMs(v.datetime)), +v.close]).filter(p => isFinite(p[1])).reverse();
 }
 async function avWeekly(sym, key){
@@ -131,7 +138,7 @@ async function ensureHistory({ ins, map, meta, keys, held, onStep, metals }){
     try {
       let pts;
       if (j.src === 'fx') pts = await fxWeekly(Date.now() - 3 * 365 * DAY);
-      else if (j.src === 'td') { if (!keys.twelveData) continue; pts = await tdWeekly(j.ticker, keys.twelveData); await new Promise(r => setTimeout(r, 8000)); }
+      else if (j.src === 'td') { if (!keys.twelveData) continue; pts = await tdWeekly(j.ticker, keys.twelveData); }
       else if (j.src === 'metal') { const h = await metalHistory(j.ticker, keys, () => { if (avUsed.n >= 12) return false; avUsed.n++; lsSet('fh-ph:avday', avUsed); return true; }); lsSet(j.k, { at: Date.now(), pts: h.pts, src: h.src }); continue; }
       else { if (!keys.alphaVantage || avUsed.n >= 12) continue; avUsed.n++; lsSet('fh-ph:avday', avUsed); pts = await avWeekly(j.ticker, keys.alphaVantage); await new Promise(r => setTimeout(r, 1300)); }
       lsSet(j.k, { at: Date.now(), pts });
