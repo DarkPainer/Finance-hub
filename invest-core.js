@@ -153,22 +153,8 @@ async function fetchPrices(inv, d, keys, onProgress, prev, onPartial){
     if(q) quotes[s.sym] = q;
   }
 
-  // vinyl: Discogs' own collection value (min / median / max of recent sales)
-  let vinyl = null;
-  if(keys && keys.discogsUser && keys.discogsToken){
-    say("Fetching Discogs collection value…");
-    try{
-      const r = await fetch(`https://api.discogs.com/users/${encodeURIComponent(keys.discogsUser)}/collection/value`, { headers:{ Authorization:`Discogs token=${keys.discogsToken}` } });
-      const j = await r.json().catch(() => null);
-      if(!r.ok) throw new Error((j && j.message) || ("HTTP " + r.status));
-      const num = v => { const t = String(v||''); const ccy = /€/.test(t) ? 'EUR' : /£/.test(t) ? 'GBP' : /\$/.test(t) ? 'USD' : 'EUR'; const n = parseFloat(t.replace(/[^0-9.,]/g,'').replace(/,(?=\d{3}\b)/g,'').replace(',', '.')); return { n, ccy }; };
-      const md = num(j.median), mn = num(j.minimum), mx = num(j.maximum);
-      const fx = c => c === 'EUR' ? 1 : (rates[c] || null);
-      if(isFinite(md.n) && fx(md.ccy)) { vinyl = { median: md.n*fx(md.ccy), min: mn.n*fx(mn.ccy), max: mx.n*fx(mx.ccy), at: Date.now() }; ok("Vinyl (Discogs)", `median ${j.median} · min ${j.minimum} · max ${j.maximum}`); }
-      else fail("Vinyl (Discogs)", "couldn't read the value: " + JSON.stringify(j).slice(0,140));
-    }catch(e){ fail("Vinyl (Discogs)", e.message); feedWarnings.push("Discogs: " + e.message); }
-  }
-  if(!vinyl && prev && prev.vinyl) vinyl = { ...prev.vinyl, stale:true };
+  // vinyl isn't fetched here (the Vinyl screen does that); keep the last Discogs value as it is
+  const vinyl = prev && prev.vinyl ? { ...prev.vinyl, stale: !prev.vinyl.at || Date.now() - prev.vinyl.at > 8 * 864e5 } : null;
 
   const complete = Object.keys(cryptoEur).length === ids.length && Object.keys(quotes).length === d.STOCKS.length && xagUsd != null && (!d.GOLD_GRAMS || xauUsd != null);
   // keep yesterday's value for anything that failed today, marked as old
@@ -371,5 +357,16 @@ async function fetchCrypto(d, inv, prev){
   }
   return fresh.size ? { cryptoEur: out, cryptoAt: Date.now() } : null;
 }
-window.InvestCore = { cryptoDue, fetchCrypto, migrate, label: classLabel, posSnapIfDue, CLASSES, parseDate, monthKey, fmtDay, derive, fetchPrices, evaluate, snapshotIfDue, todayKey, toEur };
+// Discogs' own collection value (min / median / max of recent sales), in euros — fetched by the Vinyl refresh
+async function fetchVinylValue(keys, rates){
+  const r = await fetch(`https://api.discogs.com/users/${encodeURIComponent(keys.discogsUser)}/collection/value`, { headers:{ Authorization:`Discogs token=${keys.discogsToken}` } });
+  const j = await r.json().catch(() => null);
+  if(!r.ok) throw new Error((j && j.message) || ("HTTP " + r.status));
+  const num = v => { const t = String(v||''); const ccy = /€/.test(t) ? 'EUR' : /£/.test(t) ? 'GBP' : /\$/.test(t) ? 'USD' : 'EUR'; const n = parseFloat(t.replace(/[^0-9.,]/g,'').replace(/,(?=\d{3}\b)/g,'').replace(',', '.')); return { n, ccy }; };
+  const md = num(j.median), mn = num(j.minimum), mx = num(j.maximum);
+  const fx = c => c === 'EUR' ? 1 : ((rates || {})[c] || null);
+  if(!isFinite(md.n) || !fx(md.ccy)) throw new Error("couldn't read the value");
+  return { median: md.n*fx(md.ccy), min: mn.n*fx(mn.ccy), max: mx.n*fx(mx.ccy), at: Date.now() };
+}
+window.InvestCore = { fetchVinylValue, cryptoDue, fetchCrypto, migrate, label: classLabel, posSnapIfDue, CLASSES, parseDate, monthKey, fmtDay, derive, fetchPrices, evaluate, snapshotIfDue, todayKey, toEur };
 })();

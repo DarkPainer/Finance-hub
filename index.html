@@ -491,7 +491,7 @@ nav .fab{width:52px;height:52px;margin:-26px auto 0;border-radius:50%;background
 <script>
 (() => {
 const DEMO = /[?&]demo\b/.test(location.search) || location.hash === '#demo';
-const APP_VERSION = '2026-12-28 b';
+const APP_VERSION = '2026-12-29 a';
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1221,6 +1221,14 @@ const Hub = {
     const HS = window.HubStore, VC = window.VinylCore;
     if (DEMO || this.vRunning || !VC || !HS.row || HS.vinylMissing || !navigator.onLine) return;
     const k = HS.row.api_keys || {}; if (!k.discogsUser || !k.discogsToken) return;
+    // Discogs' collection value: one request, at most daily (or when you tap Refresh on the Vinyl screen)
+    const pv = HS.row.prices && HS.row.prices.vinyl;
+    if (window.InvestCore && (force || !pv || pv.src === 'records' || !pv.at || Date.now() - pv.at > 20 * 36e5)) {
+      for (let i = 0; i < 180 && this.running; i++) await new Promise(r => setTimeout(r, 1000));   // let a price run save first, so it can't overwrite this
+      try { const val = await window.InvestCore.fetchVinylValue(k, (HS.row.prices || {}).rates);
+        const prices = { ...(HS.row.prices || {}), vinyl: val }; HS.row = { ...HS.row, prices }; await HS.save({ prices }); if (state.view==='hub') renderHub(); }
+      catch(e) { console.warn('Discogs value', e); }
+    }
     if (!force && !VC.due(HS.row.vinyl)) return;
     this.vRunning = true;
     const tell = () => { try { const f = $('#invFrame'); if (f && f.contentWindow) f.contentWindow.postMessage('fh-vinyl-updated', location.origin); } catch(e){} if (state.view==='hub') renderVinyl(); };
