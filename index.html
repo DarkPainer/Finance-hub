@@ -196,7 +196,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 .inv .st{font-size:11px;color:var(--muted);margin-top:8px}
 .pos2{color:var(--good)} .neg2{color:var(--bad)}
 /* new net worth screen (nw-view.js) */
-.nwx{position:relative;overflow:hidden;margin-top:8px}
+.nwx{position:relative;overflow:hidden;margin-top:0}
+.on-hub #v-hub{padding-top:env(safe-area-inset-top)} .on-hub #v-hub > .sec:first-child{margin:0} .on-hub #hubAlerts:empty{display:none}
 .nwx-scr{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;scroll-snap-type:y mandatory;overscroll-behavior:contain}.nwx-scr::-webkit-scrollbar{display:none}
 .nwx-snap{scroll-snap-align:start}
 .nwx-stage{position:sticky;top:0;overflow:hidden}
@@ -514,7 +515,7 @@ nav .fab{width:52px;height:52px;margin:-26px auto 0;border-radius:50%;background
 <script>
 (() => {
 const DEMO = /[?&]demo\b/.test(location.search) || location.hash === '#demo';
-const APP_VERSION = '2026-12-30 c';
+const APP_VERSION = '2026-12-30 d';
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -741,7 +742,8 @@ function render(){
   if (!state.ready) return;
   const monthly = state.view==='overview' || state.view==='tx';
   $('.hero').classList.toggle('hidden', !monthly);
-  $('#tbar').classList.toggle('hidden', monthly);
+  $('#tbar').classList.toggle('hidden', monthly || state.view==='hub');   // the Hub has no title bar
+  document.body.classList.toggle('on-hub', state.view==='hub');
   if (!monthly) { $('#tbarT').textContent = state.view==='stats' ? 'Stats' : 'Hub'; $('#tbarS').textContent = state.view==='stats' ? 'All transactions' : ''; }
   const list = txInMonth(state.month);
   const T = totals(list);
