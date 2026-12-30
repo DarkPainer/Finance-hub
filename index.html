@@ -195,6 +195,27 @@ button{font:inherit;color:inherit;cursor:pointer}
 .inv .cl i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px}
 .inv .st{font-size:11px;color:var(--muted);margin-top:8px}
 .pos2{color:var(--good)} .neg2{color:var(--bad)}
+/* new net worth screen (nw-view.js) */
+.nwx{position:relative;overflow:hidden;margin-top:8px}
+.nwx-scr{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;scroll-snap-type:y mandatory;overscroll-behavior:contain}.nwx-scr::-webkit-scrollbar{display:none}
+.nwx-snap{scroll-snap-align:start}
+.nwx-stage{position:sticky;top:0;overflow:hidden}
+.nwx-hd{position:absolute;left:0;right:0;top:0;padding:0 22px;background:var(--bg);z-index:2;border-bottom:1px solid var(--line);overflow:hidden}
+.nwx-lbl{color:var(--text-2)} .nwx-big{font-weight:700;letter-spacing:-.03em;line-height:1.1}
+.nwx-chg{font-size:13px;white-space:nowrap;overflow:hidden}.nwx-chg span{color:var(--muted)}
+.nwx-chg2{position:absolute;right:22px;bottom:13px;font-size:13px}
+.nwx-lw svg{display:block;width:100%;height:100%}
+.nwx-axis,.nwx-it .ax{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);overflow:hidden}
+.nwx-it{position:absolute;left:22px;right:22px;border-bottom:1px solid var(--line);overflow:hidden}
+.nwx-it .t{display:flex;justify-content:space-between;align-items:baseline;gap:10px}.nwx-it .r{display:flex;align-items:baseline}
+.nwx-it .n,.nwx-it .v{white-space:nowrap}.nwx-it .v{font-weight:600}
+.nwx-it .chev{color:var(--muted);font-size:18px;line-height:1;margin-left:6px}
+.nwx-it .cg{font-size:13px;overflow:hidden}
+.nwx-hb,.nwx-gb{position:relative;border-radius:14px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.nwx-gb .lg{position:absolute;left:12px;top:10px;font-size:12px;white-space:nowrap;pointer-events:none;color:var(--text-2);transition:opacity .35s}
+.nwx-gb .dots{position:absolute;right:12px;top:14px;display:flex;gap:5px;pointer-events:none}.nwx-gb .dots i{width:5px;height:5px;border-radius:50%;background:var(--line)}.nwx-gb .dots i.on{background:var(--text-2)}
+.nwx-it .s2{display:flex;align-items:center;gap:8px;margin-top:6px}.nwx-it .s2 svg{display:block;flex:none;overflow:visible}
+.nwx-it .lab{display:flex;gap:8px;font-size:12px;color:var(--muted);overflow:hidden;white-space:nowrap;justify-content:flex-end}
 .pk{padding:14px}
 .pk .row1{display:flex;justify-content:space-between;align-items:baseline}
 .pk .v{font-size:24px;font-weight:700}
@@ -358,12 +379,12 @@ nav .fab{width:52px;height:52px;margin:-26px auto 0;border-radius:50%;background
   <!-- HUB -->
   <main id="v-hub" class="hidden">
     <section class="sec">
-      <div class="hubhead"><h2 style="margin:0">Net worth</h2><button class="gear" id="hubGear" aria-label="Settings and data"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></div>
-      <div class="card nw" id="nwCard"></div>
+      <div class="hubhead"><h2 style="margin:0">Hub</h2><button class="gear" id="hubGear" aria-label="Settings and data"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></div>
+      <div class="card nw hidden" id="nwCard"></div>
     </section>
     <section class="sec" id="hubAlerts"></section>
-    <section class="sec"><div class="htiles" id="hubTiles"></div></section>
-    <section class="sec"><div class="card" id="hubRows"></div></section>
+    <div class="nwx" id="nwx"></div>
+    <section class="sec hidden" id="hubOld"><div class="htiles" id="hubTiles"></div><div class="card" id="hubRows" style="margin-top:12px"></div></section>
   </main>
 </div>
 
@@ -488,10 +509,11 @@ nav .fab{width:52px;height:52px;margin:-26px auto 0;border-radius:50%;background
 <script src="hub-store.js"></script>
 <script src="poke-core.js"></script>
 <script src="vinyl-core.js"></script>
+<script src="nw-view.js"></script>
 <script>
 (() => {
 const DEMO = /[?&]demo\b/.test(location.search) || location.hash === '#demo';
-const APP_VERSION = '2026-12-30 a';
+const APP_VERSION = '2026-12-30 b';
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1137,13 +1159,59 @@ function missingStatement(){
   return !DEMO && now.getDate() >= 2 && !have && state.tx.size > 0 ? prev : null;
 }
 let nwShowBars = false;
+// ---- data for the new net worth screen: each category's last 12 months, money put in per month, profit and return
+function nwxData(ev, pv, bank, total, dlt, prev, series){
+  const HS = window.HubStore, IC = window.InvestCore, inv = (HS && HS.row && HS.row.investing) || {};
+  if (series.length < 2) series = [series[0] || { m: 'now' }, ...series];
+  const nowK = monthKey(new Date()), months = series.map(d => d.m === 'now' ? nowK : d.m);
+  const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const lbl = k => monthName(k, { month: 'short' });
+  const labels = [lbl(months[0]), lbl(months[Math.floor((months.length - 1) / 2)]), 'Now'];
+  // money in per month, by trade date
+  const inBy = {}; const add = (cls, k, v) => { (inBy[cls] ||= {}); inBy[cls][k] = (inBy[cls][k] || 0) + v; };
+  let D0 = null; try { D0 = IC.derive(inv, HS.row.ledger); } catch(e){}
+  if (D0) for (const r of D0.invested) { const [mo, yr] = String(r.month).split(' '); const mi = MON.indexOf(mo); if (mi < 0) continue; const k = `${yr}-${pad(mi + 1)}`; for (const c of ['Stocks','Crypto','Silver','Vinyl']) if (r[c]) add(c, k, Number(r[c]) || 0); }
+  const base = inv.baseline ? IC.parseDate(inv.baseline.date) : null, L = (D0 && D0.LEDGER) || [];
+  for (const b of inv.buys || []) { const d = IC.parseDate(b.date); if (!base || isNaN(d) || d <= base) continue;
+    const e = (b.side === 'sell' ? -1 : 1) * (Number(b.eur) || 0);
+    if (L.some(t => t.cls === 'Crypto' && Math.abs(IC.parseDate(t.date) - d) < 864e5 && Math.abs(Math.abs(Number(t.eur) || 0) - Math.abs(e)) < 1)) continue;
+    add('Crypto', monthKey(d), e); }
+  for (const t of state.tx.values()) { const k = String(t.date).slice(0, 7), f = savFlow(t);
+    if (f) add('Savings', k, f / 100); else if (t.type === 'income' && !isTransfer(t.cat)) add('Bank', k, t.amount / 100); }
+  const inM = cls => months.map(k => (inBy[cls] && inBy[cls][k]) || 0);
+  const cumTo = (cls, k) => Object.entries(inBy[cls] || {}).reduce((a, [m, v]) => m <= k ? a + v : a, 0);
+  const cats = [], last2 = t => t.length > 1 ? t[t.length - 1] - t[t.length - 2] : null;
+  const mkCat = (key, name, col, v, t, extra) => { t = t.map(x => Number(x) || 0); t[t.length - 1] = v; const ch = extra && 'ch' in extra ? extra.ch : last2(t);
+    const prv = v - (ch || 0); cats.push({ key, name, col, v, ch, pct: ch != null && prv ? ch / prv * 100 : null, t, inM: null, pr: null, ret: null, ...extra }); };
+  if (bank) mkCat('bank', 'Bank', 'var(--c-bank)', bank.cents / 100, series.map(d => d.bank), { inM: inM('Bank') });
+  const accts = acctList(); if (accts.length) mkCat('sav', accts.length === 1 ? accts[0].name : 'Savings', 'var(--c-acct)', accts.reduce((a, x) => a + (acctBal(x) || 0), 0), series.map(d => d.acct), { inM: inM('Savings') });
+  if (ev) for (const [c, key, name] of [['Stocks','stocks','Stocks'],['Crypto','crypto','Crypto'],['Silver','metal','Metal'],['Vinyl','vinyl','Vinyl']]) {
+    const v = ev.live[c]; if (!v) continue;
+    const t = series.map(d => d.inv ? d.inv[c] : 0); t[t.length - 1] = v;
+    const cum = months.map(k => cumTo(c, k)), hasCost = cum[cum.length - 1] > 0;
+    const pr = hasCost ? t.map((x, j) => (Number(x) || 0) - cum[j]) : null, ret = hasCost ? pr.map((x, j) => cum[j] > 0 ? x / cum[j] * 100 : 0) : null;
+    const chg = ev.change && ev.change[c];
+    mkCat(key, name, CLS_COL[c], v, t, { inM: inM(c), pr, ret, ...(chg ? { ch: chg.v, pct: chg.pct } : {}) });
+  }
+  if (pv) { const ph = pkHistory(), hk = Object.keys(ph).sort(), lastV = hk.length ? ph[hk[hk.length-1]] : null;
+    mkCat('pokemon', 'Pokémon', 'var(--c-pokemon)', pv.market, series.map(d => d.pk), lastV != null ? { ch: pv.market - lastV, pct: lastV ? (pv.market / lastV - 1) * 100 : null } : {}); }
+  cats.sort((a, b) => b.v - a.v);
+  const tl = months.map((_, j) => cats.reduce((a, c) => a + Math.max(0, c.t[j]), 0)); tl[tl.length - 1] = total;
+  return { total, ch: dlt, pct: prev ? dlt / prev * 100 : null, labels, series: tl, cats };
+}
+function nwxOpen(key){
+  if (key === 'bank') $('#openImport').click(); else if (key === 'sav') openAcct();
+  else if (key === 'vinyl') InvOverlay.open('vinyl.html'); else if (key === 'pokemon') { renderPokemon(); open('#sPk'); }
+  else InvOverlay.open('investing.html');
+}
 function renderHub(){
   const HS = window.HubStore, T = totals([...state.tx.values()]);
   const ev = investView(), bank = HS && HS.row ? HS.latestBank() : null, pv = pokeView();
   const nw = $('#nwCard');
   // ---- net worth: one number, how it moved, what it's made of
-  if (HS && HS.missing) nw.innerHTML = `<div class="d">One-time setup needed for net worth and investing.</div><a class="btn primary" style="display:block;text-align:center;margin-top:10px;text-decoration:none" href="investing.html">Set it up</a>`;
-  else if (!ev && !bank && !pv && !acctList().length) nw.innerHTML = `<div class="empty" style="padding:6px">Import a Rabobank statement and your investing data to see your net worth.</div>`;
+  const showNw = on => { nw.classList.toggle('hidden', on); $('#nwx').classList.toggle('hidden', !on); };
+  if (HS && HS.missing) { showNw(false); nw.innerHTML = `<div class="d">One-time setup needed for net worth and investing.</div><a class="btn primary" style="display:block;text-align:center;margin-top:10px;text-decoration:none" href="investing.html">Set it up</a>`; }
+  else if (!ev && !bank && !pv && !acctList().length) { showNw(false); nw.innerHTML = `<div class="empty" style="padding:6px">Import a Rabobank statement and your investing data to see your net worth.</div>`; }
   else {
     const vin = ev ? ev.live.Vinyl : 0;
     const parts = [];
@@ -1166,7 +1234,11 @@ function renderHub(){
       prev = (p0.bank||0) + (p0.acct||0) + (p0.pk||0) + invNow - ev.chgTotal.v - inMonth;
     }
     const dlt = prev != null ? total - prev : null;
-    nw.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="tot num">${eurR(total)}</span><span class="chg num">${chgTxt(dlt, prev ? dlt/prev*100 : null, 'vs last month')}</span></div>
+    showNw(true);
+    const box = $('#nwx'), navH = ($('nav') || {}).offsetHeight || 64, top = box.getBoundingClientRect().top + window.scrollY;
+    box.style.height = Math.max(420, window.innerHeight - top - navH) + 'px';
+    window.NWView.render(box, nwxData(ev, pv, bank, total, dlt, prev, series.length ? series : nwSeries(ev, pv)), nwxOpen);
+    if (false) nw.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="tot num">${eurR(total)}</span><span class="chg num">${chgTxt(dlt, prev ? dlt/prev*100 : null, 'vs last month')}</span></div>
       ${vals.length > 1 ? `<div class="spark">${spark([...vals.slice(0,-1), total], 'var(--accent)', 46)}</div>` : ''}
       <div class="stack">${pos.map(p=>`<i style="width:${p[1]/posSum*100}%;background:${p[2]}" title="${esc(p[0])}"></i>`).join('')}</div>
       <div class="leg">${pos.map(p=>`<span><i style="background:${p[2]}"></i>${esc(p[0])} ${Math.round(p[1]/posSum*100)}%</span>`).join('')}</div>
