@@ -184,7 +184,7 @@ async function fetchPrices(inv, d, keys, onProgress, prev, onPartial){
     say(`European quotes ${i+1} of ${av.length} (Alpha Vantage allows one per second)…`);
     // Alpha Vantage's free plan allows 25 calls a day: reuse a quote from the last 3 hours instead of asking again
     const pq = prev && prev.quotes && prev.quotes[s.sym];
-    if(pq && pq.at && Date.now() - pq.at < 3 * 36e5){ quotes[s.sym] = pq; ok(`${s.sym} (${s.av})`, `${pq.price} ${pq.ccy} (from ${new Date(pq.at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}, saves Alpha Vantage's daily limit)`); continue; }
+    if(pq && pq.at && Date.now() - pq.at < 3 * 36e5 && pq.at > lastClose('EU')){ quotes[s.sym] = pq; ok(`${s.sym} (${s.av})`, `${pq.price} ${pq.ccy} (from ${new Date(pq.at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}, saves Alpha Vantage's daily limit)`); continue; }
     if(AVDay.out()) continue;   // daily limit used up: these keep their last price (below)
     if(i) await sleep(1300);
     const q = await avQuote(`${s.sym} (${s.av})`, s);
@@ -211,6 +211,30 @@ async function fetchPrices(inv, d, keys, onProgress, prev, onPartial){
   const now = new Date();
   return { prices:{ cryptoEur, quotes, rates, xagUsd, xauUsd, vinyl, at:Date.now(), day:`${now.getFullYear()}-${now.getMonth()+1}-${now.getDate()}`, complete, log:LOG, feedWarnings }, complete };
 }
+// Market closes: European exchanges at 17:35 Amsterdam time, US ones at 16:05 New York time (weekdays).
+// Stock prices are fetched again once a market has closed since the last fetch, so each day ends on its closing price.
+function zoneInstant(tz, y, m, d, hh, mm){
+  const guess = Date.UTC(y, m - 1, d, hh, mm);
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const P = Object.fromEntries(f.formatToParts(new Date(guess)).map(x => [x.type, x.value]));
+  const asUTC = Date.UTC(+P.year, +P.month - 1, +P.day, +P.hour % 24, +P.minute);
+  return guess - (asUTC - guess);
+}
+function lastClose(market, now = Date.now()){
+  const [tz, hh, mm] = market === 'US' ? ['America/New_York', 16, 5] : ['Europe/Amsterdam', 17, 35];
+  const f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short' });
+  for (let back = 0; back < 6; back++) {
+    const P = Object.fromEntries(f.formatToParts(new Date(now - back * 864e5)).map(x => [x.type, x.value]));
+    if (P.weekday === 'Sat' || P.weekday === 'Sun') continue;
+    const t = zoneInstant(tz, +P.year, +P.month, +P.day, hh, mm);
+    if (t <= now) return t;
+  }
+  return 0;
+}
+// prices fetched before the latest close of a market you hold → fetch again
+const stocksDue = (p, d) => { if (!p || !p.at) return true; const S = (d && d.STOCKS) || [];
+  const us = S.some(s => s.src === 'td'), eu = S.some(s => s.src === 'av');
+  return (us && p.at < lastClose('US')) || (eu && p.at < lastClose('EU')); };
 const todayKey = () => { const n = new Date(); return `${n.getFullYear()}-${n.getMonth()+1}-${n.getDate()}`; };
 
 function toEur(price, ccy, rates){
@@ -411,5 +435,5 @@ async function fetchVinylValue(keys, rates){
   if(!isFinite(md.n) || !fx(md.ccy)) throw new Error("couldn't read the value");
   return { median: md.n*fx(md.ccy), min: mn.n*fx(mn.ccy), max: mx.n*fx(mx.ccy), at: Date.now() };
 }
-window.InvestCore = { fetchVinylValue, cryptoDue, fetchCrypto, migrate, label: classLabel, posSnapIfDue, CLASSES, parseDate, monthKey, fmtDay, derive, fetchPrices, evaluate, snapshotIfDue, todayKey, toEur };
+window.InvestCore = { stocksDue, lastClose, fetchVinylValue, cryptoDue, fetchCrypto, migrate, label: classLabel, posSnapIfDue, CLASSES, parseDate, monthKey, fmtDay, derive, fetchPrices, evaluate, snapshotIfDue, todayKey, toEur };
 })();

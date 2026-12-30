@@ -491,7 +491,7 @@ nav .fab{width:52px;height:52px;margin:-26px auto 0;border-radius:50%;background
 <script>
 (() => {
 const DEMO = /[?&]demo\b/.test(location.search) || location.hash === '#demo';
-const APP_VERSION = '2026-12-29 d';
+const APP_VERSION = '2026-12-30 a';
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1287,9 +1287,13 @@ const Hub = {
     const HS = window.HubStore, IC = window.InvestCore;
     if (this.running || !HS.hasInvesting() || !navigator.onLine) return;
     const p = HS.row.prices; let tried = null; try { tried = localStorage.getItem('fh-px-attempt'); } catch(e){}
-    if (p && !p.partial && (p.day === IC.todayKey() || tried === IC.todayKey())) { if (IC.cryptoDue(p)) await this.refreshCrypto(); return; }
-    this.running = true;
     const inv = HS.row.investing, d = IC.derive(inv, HS.row.ledger);
+    // once a day, plus again after the European and the US market close (so the day ends on its closing prices)
+    let closeTry = 0; try { closeTry = +localStorage.getItem('fh-px-close') || 0; } catch(e){}
+    const afterClose = p && IC.stocksDue(p, d) && closeTry < Math.max(IC.lastClose('US'), IC.lastClose('EU'));
+    if (p && !p.partial && !afterClose && (p.day === IC.todayKey() || tried === IC.todayKey())) { if (IC.cryptoDue(p)) await this.refreshCrypto(); return; }
+    try { localStorage.setItem('fh-px-close', Date.now()); } catch(e){}
+    this.running = true;
     try {
       const { prices, complete } = await IC.fetchPrices(inv, d, HS.row.api_keys, t => { this.pxMsg = 'Updating prices… ' + t; const el = $('#pxStatus'); if (el) el.textContent = this.pxMsg; }, HS.row.prices,
         async part => { HS.row = { ...HS.row, prices: part }; if (state.view==='hub') renderHub(); try { await HS.save({ prices: part }); } catch(e){} });
