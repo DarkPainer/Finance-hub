@@ -201,7 +201,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 .nwx-snap{scroll-snap-align:start}
 .nwx-stage{position:sticky;top:0;overflow:hidden}
 .nwx-hd{position:absolute;left:0;right:0;top:0;padding:0 22px;background:var(--bg);z-index:2;border-bottom:1px solid var(--line);overflow:hidden}
-.nwx-lbl{color:var(--text-2)} .nwx-big{font-weight:700;letter-spacing:-.03em;line-height:1.1}
+.nwx-lbl{color:var(--text-2)}
+.nwx-gear{position:absolute;right:16px;top:8px;width:34px;height:34px;border-radius:50%;border:0;background:none;color:var(--text-2);display:grid;place-items:center;padding:0;cursor:pointer}.nwx-gear svg{width:20px;height:20px} .nwx-big{font-weight:700;letter-spacing:-.03em;line-height:1.1}
 .nwx-chg{font-size:13px;white-space:nowrap;overflow:hidden}.nwx-chg span{color:var(--muted)}
 .nwx-chg2{position:absolute;right:22px;bottom:13px;font-size:13px}
 .nwx-lw svg{display:block;width:100%;height:100%}
@@ -513,7 +514,7 @@ nav .fab{width:52px;height:52px;margin:-26px auto 0;border-radius:50%;background
 <script>
 (() => {
 const DEMO = /[?&]demo\b/.test(location.search) || location.hash === '#demo';
-const APP_VERSION = '2026-12-30 b';
+const APP_VERSION = '2026-12-30 c';
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1209,7 +1210,7 @@ function renderHub(){
   const ev = investView(), bank = HS && HS.row ? HS.latestBank() : null, pv = pokeView();
   const nw = $('#nwCard');
   // ---- net worth: one number, how it moved, what it's made of
-  const showNw = on => { nw.classList.toggle('hidden', on); $('#nwx').classList.toggle('hidden', !on); };
+  const showNw = on => { nw.classList.toggle('hidden', on); $('#nwx').classList.toggle('hidden', !on); $('.hubhead').classList.toggle('hidden', on); };
   if (HS && HS.missing) { showNw(false); nw.innerHTML = `<div class="d">One-time setup needed for net worth and investing.</div><a class="btn primary" style="display:block;text-align:center;margin-top:10px;text-decoration:none" href="investing.html">Set it up</a>`; }
   else if (!ev && !bank && !pv && !acctList().length) { showNw(false); nw.innerHTML = `<div class="empty" style="padding:6px">Import a Rabobank statement and your investing data to see your net worth.</div>`; }
   else {
@@ -1237,7 +1238,7 @@ function renderHub(){
     showNw(true);
     const box = $('#nwx'), navH = ($('nav') || {}).offsetHeight || 64, top = box.getBoundingClientRect().top + window.scrollY;
     box.style.height = Math.max(420, window.innerHeight - top - navH) + 'px';
-    window.NWView.render(box, nwxData(ev, pv, bank, total, dlt, prev, series.length ? series : nwSeries(ev, pv)), nwxOpen);
+    window.NWView.render(box, nwxData(ev, pv, bank, total, dlt, prev, series.length ? series : nwSeries(ev, pv)), nwxOpen, { gear: $('#hubGear').innerHTML, onGear: () => open('#sSet') });
     if (false) nw.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="tot num">${eurR(total)}</span><span class="chg num">${chgTxt(dlt, prev ? dlt/prev*100 : null, 'vs last month')}</span></div>
       ${vals.length > 1 ? `<div class="spark">${spark([...vals.slice(0,-1), total], 'var(--accent)', 46)}</div>` : ''}
       <div class="stack">${pos.map(p=>`<i style="width:${p[1]/posSum*100}%;background:${p[2]}" title="${esc(p[0])}"></i>`).join('')}</div>

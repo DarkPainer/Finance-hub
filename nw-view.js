@@ -35,7 +35,7 @@ function legend(c, k){
   return '';
 }
 
-function render(el, D, onOpen){
+function render(el, D, onOpen, opts){
   const sig = JSON.stringify(D);
   if (el._nw && el._nw.sig === sig) { el._nw.layout(); return; }
   const keep = el._nw ? { top: el._nw.S.scrollTop, mode: el._nw.mode, keys: el._nw.keys } : null;
@@ -45,7 +45,7 @@ function render(el, D, onOpen){
   const HD_START = Math.max(230, H - N * ROW - 30), HD_BIG = Math.max(HD_START + 60, H - Math.min(4, N) * ROW), LW_START = HD_START - 178, LW_BIG = HD_BIG - 178;
   const n = D.series.length, big = Math.max(...D.cats.map(c => c.v), 1);
   el.innerHTML = `<div class="nwx-scr"><div class="nwx-stage" style="height:${H}px;margin-bottom:-${H}px">
-    <div class="nwx-hd"><div class="nwx-lbl">Net worth</div><div class="nwx-big num">${eur(D.total)}</div>
+    <div class="nwx-hd"><div class="nwx-lbl">Net worth</div>${opts && opts.gear ? `<button class="nwx-gear" aria-label="Settings and data">${opts.gear}</button>` : ''}<div class="nwx-big num">${eur(D.total)}</div>
       <div class="nwx-chg num" style="color:${D.ch >= 0 ? 'var(--good)' : 'var(--bad)'}">${D.ch == null ? '' : `${sgn(D.ch)} · ${pctTxt(D.pct)} <span>this month</span>`}</div>
       <div class="nwx-chg2 num" style="color:${D.ch >= 0 ? 'var(--good)' : 'var(--bad)'}">${D.ch == null ? '' : `${sgn(D.ch)} · ${pctTxt(D.pct)}`}</div>
       <div class="nwx-lw"><svg viewBox="0 0 316 ${VB}" preserveAspectRatio="none"><g class="lay">${D.cats.map(c => `<path class="lf" style="fill:${c.col};fill-opacity:.38"/><path class="le" style="stroke:${c.col}" fill="none" stroke-width="1.6" vector-effect="non-scaling-stroke"/>`).join('')}</g><path class="nwl" fill="none" style="stroke:var(--text)" stroke-width="1.8" vector-effect="non-scaling-stroke"/></svg></div>
@@ -87,11 +87,21 @@ function render(el, D, onOpen){
     ax.style.opacity = 1 - fold; ax.style.marginTop = lerp(6, 0, fold) + 'px';
     chg.style.opacity = clamp(1 - fold * 2); chg.style.height = lerp(19, 0, fold) + 'px'; chg2.style.opacity = clamp(fold * 2 - 1);
     drawNW(up);
+    const gear = hd.querySelector('.nwx-gear'); if (gear) { gear.style.opacity = clamp(1 - fold * 2); gear.style.pointerEvents = fold > .5 ? 'none' : 'auto'; }
     const avail = H - hh, openH = (avail - ROW + 1) / 2, qq = Math.max(0, p - 1);
     let y = 0; const pos = [];
     items.forEach((it, i) => { const g = Math.floor(i / per); const e = p < 1 ? (g === 0 ? ease(clamp(p)) : 0) : ease(clamp(1 - Math.abs(qq - g))); const h = lerp(ROW, openH, e); pos.push([y, h, e]); y += h; });
     const g0 = Math.floor(p < 1 ? 0 : qq), f = p < 1 ? 0 : qq - g0;
     const yA = pos[Math.min(N - 1, g0 * per)][0], yB = pos[Math.min(N - 1, Math.min(groups - 1, g0 + 1) * per)][0], off = lerp(yA, yB, ease(f));
+    const room = [];
+    items.forEach((it, i) => { const [yy, h, e] = pos[i];
+      const hb = it.querySelector('.nwx-hb'), gb = it.querySelector('.nwx-gb'), nm = it.querySelector('.n'), vv = it.querySelector('.v');
+      const px = lerp(0, 12, e), py = lerp(0, 10, e); for (const b of [hb, gb]) { b.style.padding = `${py}px ${px}px`; b.style.background = `rgba(127,127,127,${.09 * e})`; }
+      gb.style.marginTop = lerp(6, 8, e) + 'px'; nm.style.fontSize = lerp(15, 20, e) + 'px'; vv.style.fontSize = lerp(15, 20, e) + 'px';
+      const cg = it.querySelector('.cg'), ec = clamp((e - .45) / .55); cg.style.height = lerp(0, 20, ec) + 'px'; cg.style.marginTop = lerp(0, 6, ec) + 'px';
+      const axi = it.querySelector('.ax'); axi.style.height = lerp(0, 16, e) + 'px'; it.style.paddingTop = '14px'; });
+    items.forEach((it, i) => { const h = pos[i][1], hb = it.querySelector('.nwx-hb'), axi = it.querySelector('.ax'), e = pos[i][2];
+      room.push(h - 14 - hb.offsetHeight - lerp(6, 8, e) - 2 * lerp(0, 10, e) - 6 - axi.offsetHeight - lerp(4, 12, e)); });
     items.forEach((it, i) => {
       const [yy, h, e] = pos[i], c = D.cats[i]; it.style.top = (hh + yy - off) + 'px'; it.style.height = h + 'px'; it.style.paddingTop = lerp(14, 14, e) + 'px';
       if (e < .6 && mode[i]) { mode[i] = 0; Object.assign(ST[i], target(c, 0)); }
@@ -105,7 +115,7 @@ function render(el, D, onOpen){
       const dots = it.querySelector('.dots'); dots.style.opacity = clamp((e - .7) / .3); dots.querySelectorAll('i').forEach(d => d.classList.toggle('on', +d.dataset.k === mode[i]));
       const lg = it.querySelector('.lg'); if (lg.dataset.m !== String(mode[i])) { lg.dataset.m = mode[i]; lg.style.opacity = 0; clearTimeout(lg._t); lg._t = setTimeout(() => { lg.innerHTML = legend(c, mode[i]); lg.style.opacity = 1; lg._t = null; }, 350); }
       else if (!lg._t) lg.style.opacity = clamp((e - .7) / .3);
-      const W = W0 - 2 * px - labW - (labW > .5 ? 8 : 0), chartH = Math.max(4, h - lerp(54, 178, e)), Hs = Math.max(4, lerp(4, chartH, clamp(e * 1.6)));
+      const W = W0 - 2 * px - labW - (labW > .5 ? 8 : 0), chartH = Math.max(4, room[i]), Hs = Math.max(4, lerp(4, chartH, clamp(e * 1.6)));
       const svg = it.querySelector('svg.m'); svg.setAttribute('width', W); svg.setAttribute('height', Hs); svg.setAttribute('viewBox', `0 0 ${W} ${Hs}`);
       const nn = c.t.length, barW = W * c.v / big, pad = 4, st = ST[i], top = st.top * e, yAt = u => top + pad + u * (Hs - top - 2 * pad);
       const P = st.y.map((u, j) => [lerp(j / (nn - 1) * barW, j / (nn - 1) * W, e), lerp(Hs / 2, yAt(u), e)]);
@@ -122,7 +132,7 @@ function render(el, D, onOpen){
   const tick = now => { let moving = false; for (const i in anims) { const a = anims[i], st = ST[i], pr = Math.min(1, (now - a.t0) / 900), k = io(pr), L = (x, y) => x + (y - x) * k;
       st.y = a.from.y.map((v, j) => L(v, a.to.y[j])); st.b = a.from.b.map((v, j) => L(v, a.to.b[j])); for (const kk of ['la', 'z', 'za', 'f', 'top']) st[kk] = L(a.from[kk], a.to[kk]);
       if (pr < 1) moving = true; else delete anims[i]; } frame(); if (moving) requestAnimationFrame(tick); };
-  el.onclick = ev => { const g = ev.target.closest('.nwx-gb'), hb = ev.target.closest('.nwx-hb'), it = ev.target.closest('.nwx-it'); if (!it) return; const i = +it.dataset.i, c = D.cats[i];
+  el.onclick = ev => { if (ev.target.closest('.nwx-gear')) { opts && opts.onGear && opts.onGear(); return; } const g = ev.target.closest('.nwx-gb'), hb = ev.target.closest('.nwx-hb'), it = ev.target.closest('.nwx-it'); if (!it) return; const i = +it.dataset.i, c = D.cats[i];
     const open = parseFloat(it.style.height) > 120;
     if (g && open) { const vs = viewsOf(c); if (vs.length < 2) { onOpen(c.key); return; } mode[i] = vs[(vs.indexOf(mode[i]) + 1) % vs.length];
       anims[i] = { t0: performance.now(), from: JSON.parse(JSON.stringify(ST[i])), to: target(c, mode[i]) }; requestAnimationFrame(tick); return; }
